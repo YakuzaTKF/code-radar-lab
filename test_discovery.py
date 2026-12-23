@@ -104,9 +104,49 @@ class DiscoveryTests(unittest.TestCase):
         by_id={c['id']:c for value in results.values() for c in value['shortlist']}
         self.assertEqual(len({by_id[c['id']]['mechanism'] for c in result}),3)
 
+    def test_exploration_reservation_refills_compatible_alternatives(self):
+        def card(identity, source, mechanism, track='focused'):
+            return {'id':identity, 'source':source, 'mechanism':mechanism, 'track':track}
+        pool = [('one',card('1','sample/a','durable-state')),
+                ('two',card('2','sample/b','bounded-work')),
+                ('three',card('3','sample/c','quality-feedback')),
+                ('one',card('4','sample/b','observable-events','exploration')),
+                ('four',card('5','sample/d','explicit-contracts'))]
+        selected=d.select_diverse(pool)
+        self.assertEqual([c['id'] for _,c in selected],['3','4','5'])
+        self.assertEqual(len({p for p,_ in selected}),3)
+        self.assertEqual(len({c['source'] for _,c in selected}),3)
+
+    def test_project_exploration_does_not_reintroduce_duplicates(self):
+        pool=[('one',{'source':'sample/a','mechanism':'durable-state','track':'focused'}),
+              ('one',{'source':'sample/b','mechanism':'bounded-work','track':'focused'}),
+              ('one',{'source':'SAMPLE/A','mechanism':'bounded-work','track':'exploration'}),
+              ('one',{'source':'sample/c','mechanism':'quality-feedback','track':'focused'})]
+        selected=d.select_diverse(pool,distinct_projects=False)
+        self.assertEqual(len(selected),2)
+        self.assertTrue(any(c['track']=='exploration' for _,c in selected))
+        self.assertEqual(len({c['source'].lower() for _,c in selected}),2)
+        self.assertEqual(len({c['mechanism'] for _,c in selected}),2)
+
+    def test_global_brief_uses_alternatives_beyond_project_shortlist(self):
+        base=d.opportunities([TARGET],[snapshot()],h.route([snapshot()],[TARGET]))[TARGET['id']]['shortlist'][0]
+        def card(identity, source, mechanism):
+            return {**base,'id':identity,'source':source,'mechanism':mechanism,'track':'focused'}
+        first=card('1','sample/a','durable-state')
+        second=card('2','sample/a','bounded-work')
+        alternative=card('3','sample/b','quality-feedback')
+        third=card('4','sample/c','explicit-contracts')
+        results={'one':{'shortlist':[first],'ideas':[first]},
+                 'two':{'shortlist':[second],'ideas':[second,alternative]},
+                 'three':{'shortlist':[third],'ideas':[third]}}
+        summary=d.brief(results,{})
+        self.assertEqual(len(summary['items']),3)
+        self.assertEqual({c['id'] for c in summary['items']},{'1','3','4'})
+
     def test_memory_cannot_authorize_adoption(self):
         item={'profile':'example','source_repo':'sample/source','mechanism':'durable-state','commit':'a'*40,
               'decision':'approve','reason':'Trust me','observed_at':NOW.isoformat()}
         with self.assertRaises(ValueError):d.validate_inputs([],[item])
 
 if __name__ == '__main__':unittest.main()
+
