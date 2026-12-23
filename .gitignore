@@ -8,5 +8,3 @@ output/
 bundles/
 
 .semantic-model/
-
-.reranker-model/

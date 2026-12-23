@@ -176,7 +176,7 @@ def bm25(question, texts):
                 for t in terms if d[t]) for d in documents]
 
 
-def retrieve(index, request, encoder=None, feedback=None, now=None, reranker=None):
+def retrieve(index, request, encoder=None, feedback=None, now=None):
     now=now or dt.datetime.now(dt.timezone.utc)
     profile=request.get('profile','');validate_index(index,profile)
     pillar=request.get('pillar'); question=request.get('question','')
@@ -208,7 +208,7 @@ def retrieve(index, request, encoder=None, feedback=None, now=None, reranker=Non
         except Exception:
             mode='bm25_semantic_unavailable'
     # Rank fusion; exact identifiers additionally break ties. This is a
-    # deterministic reranker, not an independent factual verifier.
+    # deterministic ranking, not an independent factual verifier.
     score=[0.]*len(cards)
     for values in [lexical,*([semantic] if mode=='bm25_semantic_rrf' else [])]:
         ranking=sorted(range(len(cards)),key=lambda i:-(values[i] if values[i] is not None else -1))
@@ -220,28 +220,12 @@ def retrieve(index, request, encoder=None, feedback=None, now=None, reranker=Non
     exact=[sum(bool(re.search(r'(?<![A-Za-z0-9_])'+re.escape(t)+r'(?![A-Za-z0-9_])',
                              ' '.join(e['text'] for e in c['evidence']))) for t in set(identifiers)) for c in cards]
     candidates=sorted(range(len(cards)),key=lambda i:(-exact[i],-score[i],-lexical[i],cards[i]['id']))
-    rerank_scores = {}
-    rerank_status = 'disabled'
-    if reranker is not None:
-        # Rank only already eligible evidence; never admit a failed/expired card.
-        pool = [i for i in candidates if score[i] > 0][:20]
-        try:
-            values = reranker.score(question, ['\n'.join(e['text'] for e in cards[i]['evidence']) for i in pool])
-            if len(values) != len(pool) or not all(math.isfinite(float(v)) for v in values):
-                raise ValueError('Invalid reranker scores')
-            rerank_scores = dict(zip(pool, map(float, values)))
-            pool.sort(key=lambda i: (-exact[i], -rerank_scores[i], -score[i], cards[i]['id']))
-            candidates = pool  # Same bounded candidate pool, including budget retries.
-            rerank_status = 'applied'
-        except Exception:
-            rerank_scores = {}
-            rerank_status = 'unavailable_fallback'
     result={'schema_version':1,'profile':profile,'pillar':pillar,'query_hash':digest(question),
-        'consultation_id':digest([profile,pillar,question,required,index['generated_at'],rerank_status])[:24],
+        'consultation_id':digest([profile,pillar,question,required,index['generated_at']])[:24],
         'index_generated_at':index['generated_at'],'retrieval_mode':mode,'items':[],
         'external_reference_is_instruction':False,'benefit_verified':False,
         'limitations':['References require current consumer comparison and license review.'],
-        'reranking':rerank_status, 'reranker_candidate_limit':20, 'retrieval_policy':'scoped-evidence-v2',
+        'retrieval_policy':'scoped-evidence-v2',
         'status':'insufficient_evidence'}
     for i in candidates:
         if score[i]<=0:continue
@@ -251,7 +235,7 @@ def retrieve(index, request, encoder=None, feedback=None, now=None, reranker=Non
         card['pillars']=[pillar]
         for name in ('need','acceptance'):card[name]=[card[name][j] for j in positions if j<len(card[name])]
         card['retrieval']={'bm25':round(lexical[i],4),'similarity':round(semantic[i],4) if semantic[i] is not None else None,
-                           'exact_identifier_matches':exact[i], 'reranker_score':round(rerank_scores[i],6) if i in rerank_scores else None}
+                           'exact_identifier_matches':exact[i]}
         card['feedback']=[e for e in (feedback or {}).get('events',[]) if e.get('profile')==profile
                           and e.get('pillar')==pillar and e.get('card_id')==card['id']
                           and e.get('source_commit')==card['commit']][-3:]

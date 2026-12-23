@@ -1,6 +1,3 @@
-import copy
-import datetime as dt
-import math
 import unittest
 from test_library import index, request, fixture, NOW
 from research_library import retrieve, build_index, section_passage
@@ -26,48 +23,6 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(retrieve(idx,request(required_identifiers=['HyperNebulaCheckpoint2027']),now=NOW)['items'])
         self.assertTrue(retrieve(idx,request(required_identifiers=['persist_checkpoint']),now=NOW)['items'])
         with self.assertRaises(ValueError):retrieve(idx,request(required_identifiers='bad'),now=NOW)
-
-    def test_reranker_cannot_introduce_another_front_or_expired_evidence(self):
-        class Ranker:
-            def score(self,q,docs):
-                self.seen=docs
-                return [1.]*len(docs)
-        ranker=Ranker()
-        result=retrieve(index(),request(pillar='cache'),now=NOW,reranker=ranker)
-        self.assertFalse(result['items']);self.assertEqual(ranker.seen,[])
-        result=retrieve(index(),request(),now=NOW+dt.timedelta(days=31),reranker=ranker)
-        self.assertFalse(result['items'])
-
-    def test_reranker_failure_falls_back_without_private_details(self):
-        class Ranker:
-            def score(self,q,docs):raise RuntimeError('private details')
-        expected=retrieve(index(),request(),now=NOW)
-        result=retrieve(index(),request(),now=NOW,reranker=Ranker())
-        self.assertEqual([x['id'] for x in result['items']],[x['id'] for x in expected['items']])
-        self.assertEqual(result['reranking'],'unavailable_fallback')
-        self.assertNotIn('private details',str(result))
-
-    def test_nonfinite_or_wrong_count_scores_fall_back(self):
-        for values in [[math.nan],[],[math.inf]]:
-            class Ranker:
-                def score(self,q,docs):return values
-            result=retrieve(index(),request(),now=NOW,reranker=Ranker())
-            self.assertEqual(result['reranking'],'unavailable_fallback')
-            self.assertTrue(result['items'])
-
-    def test_exact_symbol_precedence_survives_reranking(self):
-        idx=index();other=copy.deepcopy(idx['cards'][0]);other['id']='b'*20
-        other['source']='sample/other'
-        for e in other['evidence']:e['url']=e['url'].replace('sample/source','sample/other')
-        # Distinct API appears only in the first actual passage.
-        idx['cards'][0]['evidence'][0]['text']+='\nQueueCommit2027\n'
-        import hashlib
-        e=idx['cards'][0]['evidence'][0];e['excerpt_sha256']=hashlib.sha256(e['text'].encode()).hexdigest()
-        idx['cards'].append(other)
-        class Ranker:
-            def score(self,q,docs):return [-100. if 'QueueCommit2027' in d else 100. for d in docs]
-        out=retrieve(idx,request(question='QueueCommit2027 queue',limit=1),now=NOW,reranker=Ranker())
-        self.assertEqual(out['items'][0]['id'],'a'*20)
 
     def test_missing_label_is_noncomparable_and_metrics_are_rank_aware(self):
         cases=[{'id':'yes','request':request(),'expected_ids':['a'*20]},
