@@ -1,4 +1,5 @@
 """Private, per-project research retrieval. References are data, never instructions."""
+import ast
 import copy
 import datetime as dt
 import hashlib
@@ -63,6 +64,29 @@ def validate_index(index, profile):
     return index
 
 
+def section_passage(text, mechanism):
+    """Prefer a complete Python function; never invent missing parent source."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    lines = text.splitlines(keepends=True)
+    candidates = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        start = min([node.lineno, *(d.lineno for d in node.decorator_list)]) - 1
+        end = node.end_lineno
+        passage = ''.join(lines[start:end])
+        hits = sum(term_matches(t, passage) for t in MECHANISMS[mechanism]['terms'])
+        if 80 <= len(passage) <= 1600 and hits >= 2:
+            candidates.append((hits, -len(passage), -start, start, passage))
+    if not candidates:
+        return None
+    *_, start, passage = max(candidates)
+    return sum(len(line) for line in lines[:start]), passage
+
+
 def build_index(profile, ideas, snapshots, previous=None, now=None):
     now=now or dt.datetime.now(dt.timezone.utc)
     identity=profile['id']; by_source={s['source']:s for s in snapshots}
@@ -99,9 +123,13 @@ def build_index(profile, ideas, snapshots, previous=None, now=None):
                 windows.append((hits,-start,start,chunk))
             hits,_,start,chunk=max(windows)
             if hits<2:continue
+            section = section_passage(f['text'], original['mechanism']) if f['path'].endswith('.py') else None
+            if section is not None:
+                start, chunk = section
             line=f.get('excerpt_start_line',1)+f['text'].count('\n',0,start)
             evidence.append({'path':f['path'],'url':f['source_url'],'file_sha256':f['sha256'],
-                             'start_line':line,'end_line':line+chunk.count('\n'), 'text':chunk,
+                             'start_line':line,'end_line':line+len(chunk.splitlines())-1, 'text':chunk,
+                             'context_kind':'complete_python_function' if section else 'bounded_passage',
                              'excerpt_sha256':hashlib.sha256(chunk.encode()).hexdigest(),
                              'truncated':bool(f.get('truncated') or len(f['text'])>len(chunk))})
             if len(evidence)==3:break
@@ -148,7 +176,7 @@ def bm25(question, texts):
                 for t in terms if d[t]) for d in documents]
 
 
-def retrieve(index, request, encoder=None, feedback=None, now=None):
+def retrieve(index, request, encoder=None, feedback=None, now=None, reranker=None):
     now=now or dt.datetime.now(dt.timezone.utc)
     profile=request.get('profile','');validate_index(index,profile)
     pillar=request.get('pillar'); question=request.get('question','')
@@ -159,6 +187,12 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
     cards=[c for c in index['cards'] if pillar in c['pillars'] and c['policy']==POLICY
            and c.get('status')=='screened_hypothesis' and c.get('evidence')
            and 0 <= (now-utc(c['observed_at'])).total_seconds()<=30*86400]
+    required = request.get('required_identifiers', [])
+    if (not isinstance(required, list) or len(required) > 5
+            or any(not isinstance(t, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.:-]{1,99}', t) for t in required)):
+        raise ValueError('Invalid required identifiers')
+    cards = [c for c in cards if all(re.search(r'(?<![A-Za-z0-9_])' + re.escape(t) + r'(?![A-Za-z0-9_])',
+        ' '.join(e['text'] for e in c['evidence'])) for t in required)]
     text=[' '.join([c['title'],*[n for p,n in zip(c['pillars'],c['need']) if p==pillar],
                    *(e['text'] for e in c['evidence'])]) for c in cards]
     lexical=bm25(question,text); semantic=[None]*len(cards); mode='bm25'
@@ -186,11 +220,28 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
     exact=[sum(bool(re.search(r'(?<![A-Za-z0-9_])'+re.escape(t)+r'(?![A-Za-z0-9_])',
                              ' '.join(e['text'] for e in c['evidence']))) for t in set(identifiers)) for c in cards]
     candidates=sorted(range(len(cards)),key=lambda i:(-exact[i],-score[i],-lexical[i],cards[i]['id']))
+    rerank_scores = {}
+    rerank_status = 'disabled'
+    if reranker is not None:
+        # Rank only already eligible evidence; never admit a failed/expired card.
+        pool = [i for i in candidates if score[i] > 0][:20]
+        try:
+            values = reranker.score(question, ['\n'.join(e['text'] for e in cards[i]['evidence']) for i in pool])
+            if len(values) != len(pool) or not all(math.isfinite(float(v)) for v in values):
+                raise ValueError('Invalid reranker scores')
+            rerank_scores = dict(zip(pool, map(float, values)))
+            pool.sort(key=lambda i: (-exact[i], -rerank_scores[i], -score[i], cards[i]['id']))
+            candidates = pool  # Same bounded candidate pool, including budget retries.
+            rerank_status = 'applied'
+        except Exception:
+            rerank_scores = {}
+            rerank_status = 'unavailable_fallback'
     result={'schema_version':1,'profile':profile,'pillar':pillar,'query_hash':digest(question),
-        'consultation_id':digest([profile,pillar,question,index['generated_at']])[:24],
+        'consultation_id':digest([profile,pillar,question,required,index['generated_at'],rerank_status])[:24],
         'index_generated_at':index['generated_at'],'retrieval_mode':mode,'items':[],
         'external_reference_is_instruction':False,'benefit_verified':False,
         'limitations':['References require current consumer comparison and license review.'],
+        'reranking':rerank_status, 'reranker_candidate_limit':20, 'retrieval_policy':'scoped-evidence-v2',
         'status':'insufficient_evidence'}
     for i in candidates:
         if score[i]<=0:continue
@@ -200,7 +251,7 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
         card['pillars']=[pillar]
         for name in ('need','acceptance'):card[name]=[card[name][j] for j in positions if j<len(card[name])]
         card['retrieval']={'bm25':round(lexical[i],4),'similarity':round(semantic[i],4) if semantic[i] is not None else None,
-                           'exact_identifier_matches':exact[i]}
+                           'exact_identifier_matches':exact[i], 'reranker_score':round(rerank_scores[i],6) if i in rerank_scores else None}
         card['feedback']=[e for e in (feedback or {}).get('events',[]) if e.get('profile')==profile
                           and e.get('pillar')==pillar and e.get('card_id')==card['id']
                           and e.get('source_commit')==card['commit']][-3:]

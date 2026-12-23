@@ -26,6 +26,7 @@ def main():
     parser.add_argument('--index',help='Previously authorized local per-profile library JSON')
     parser.add_argument('--feedback-events',help='Authorized local per-profile feedback JSON, for offline query')
     parser.add_argument('--lexical-only',action='store_true')
+    parser.add_argument('--reranker-dir',help='Opt-in verified local reranker directory; never downloads')
     args=parser.parse_args()
     try:
         request=read_json(args.request);profile=request.get('profile','')
@@ -50,7 +51,16 @@ def main():
             if not args.lexical_only:
                 try:encoder=LocalEncoder(os.environ['SEMANTIC_MODEL_DIR'])
                 except Exception:pass
-            result=retrieve(index,request,encoder,feedback)
+            reranker=None
+            if args.reranker_dir and not args.lexical_only:
+                try:
+                    from library_reranker import LocalReranker
+                    reranker=LocalReranker(args.reranker_dir)
+                except Exception:
+                    pass
+            result=retrieve(index,request,encoder,feedback,reranker=reranker)
+            if args.reranker_dir and reranker is None:
+                result['reranking']='unavailable_fallback'
             result['library_revision']=revision
             budget=request.get('max_chars',12000)
             while len(json.dumps(result,ensure_ascii=False))>budget and result['items']:result['items'].pop()
