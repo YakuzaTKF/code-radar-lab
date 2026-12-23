@@ -53,6 +53,7 @@ Houve 5 avisos e 3 fontes adiadas pelo orçamento. O [monitor posterior](https:/
 - Compara evidência de código com necessidades do projeto usando um modelo multilíngue local em CPU.
 - Coloca evidência insuficiente, incompatível ou pouco relevante em quarentena; preserva o material bruto.
 - Mantém snapshots verificáveis, ponteiro de recuperação e pausa de aprendizado após restauração.
+- Distribui a pesquisa por perfis e assuntos, com leitura direcionada dos caminhos que sustentam cada frente. A [proposta de pesquisa da operação](docs/operation-research.md) descreve coleta, comparação, experimentos e provas ainda necessárias.
 
 Similaridade é uma triagem. Adotar uma ideia ainda exige revisão de fonte, licença, segurança e teste de benefício no consumidor. Se o modelo falhar, nenhuma sugestão bruta é liberada e a memória não é promovida.
 
@@ -98,5 +99,6 @@ Defina `SEMANTIC_MODEL_DIR=.semantic-model` também no ambiente da coleta privad
 | [Armazenamento privado](docs/private-storage.md) | Configuração, contratos de dados e privacidade |
 | [Exploração](docs/exploration.md) | Perguntas, mecanismos e critérios de pesquisa |
 | [Referências técnicas](docs/references.md) | Fontes e licenças estudadas na implementação |
+| [Pesquisa da operação](docs/operation-research.md) | Cobertura, leitura aprofundada e comparação com os consumidores |
 
 O código minerado não é executado automaticamente. A coleta não altera os produtos consumidores. Snapshots e histórico Git permitem recuperação verificável, mas não são backup externo ao GitHub.

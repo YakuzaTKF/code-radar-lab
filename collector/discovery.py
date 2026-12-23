@@ -49,6 +49,46 @@ MECHANISMS = {
         'experiment': 'Testar negação de permissão, cancelamento e navegação por teclado com dados sintéticos; verificar ausência de efeitos indevidos.'}
 }
 
+# Operation-wide mechanisms; only generic public vocabulary is searched.
+MECHANISMS.update({
+    'incremental-efficiency': {
+        'terms': ['cache', 'incremental', 'index', 'query', 'batch', 'memory', 'latency', 'benchmark'],
+        'query': 'incremental cache performance benchmark',
+        'idea': 'Estudar processamento incremental e redução de trabalho repetido.',
+        'question': 'A implementação reduz trabalho repetido preservando consistência e limites de memória?',
+        'experiment': 'Comparar baseline e candidato com entradas idênticas; medir latência, memória e invalidação de cache.'},
+    'transaction-integrity': {
+        'terms': ['transaction', 'ledger', 'reconcile', 'receipt', 'idempot', 'currency', 'settlement', 'audit'],
+        'query': 'ledger reconciliation idempotent transaction',
+        'idea': 'Pesquisar conciliação e recibos para operações com resultado verificável.',
+        'question': 'Repetições e respostas perdidas preservam um resultado único, auditável e conciliável?',
+        'experiment': 'Simular duplicação, resposta perdida e reversão com valores sintéticos; comparar recibos e saldo esperado.'},
+    'delivery-pipeline': {
+        'terms': ['build', 'release', 'artifact', 'deploy', 'rollback', 'dependency', 'workflow', 'provenance'],
+        'query': 'release artifact provenance rollback pipeline',
+        'idea': 'Investigar entrega reproduzível e recuperação da versão publicada.',
+        'question': 'O artefato entregue corresponde à fonte validada e possui recuperação verificável?',
+        'experiment': 'Conferir identidade de fonte e artefato em ambiente de teste; simular falha de publicação sem alterar produção.'},
+    'content-discovery': {
+        'terms': ['search', 'index', 'sitemap', 'canonical', 'crawl', 'rss', 'schema', 'metadata'],
+        'query': 'search sitemap canonical content indexing',
+        'idea': 'Pesquisar descoberta, busca e metadados consistentes do conteúdo.',
+        'question': 'Conteúdo válido pode ser encontrado sem datas artificiais, duplicações ou metadados inconsistentes?',
+        'experiment': 'Comparar descoberta e metadados de fixtures publicadas, removidas e duplicadas sem enviar dados privados.'},
+    'application-boundaries': {
+        'terms': ['permission', 'session', 'sanitize', 'origin', 'consent', 'rate', 'validation', 'credential'],
+        'query': 'application origin validation permission session',
+        'idea': 'Investigar validação de origem, sessão e permissões na aplicação.',
+        'question': 'Entradas e sessões não confiáveis são recusadas antes de produzir um efeito indevido?',
+        'experiment': 'Usar fixtures de origem, caminho e permissão inválidos; verificar recusa e ausência de segredos em logs.'},
+    'content-lifecycle': {
+        'terms': ['draft', 'review', 'publish', 'revision', 'moderation', 'locale', 'accessibility', 'template'],
+        'query': 'content revision publishing review localization',
+        'idea': 'Pesquisar revisão, publicação e manutenção de conteúdo por versão.',
+        'question': 'Revisões, idiomas e estados editoriais mantêm identidade, acessibilidade e possibilidade de recuperação?',
+        'experiment': 'Testar edição concorrente, publicação, reversão e tradução com conteúdo sintético e contratos existentes.'}
+})
+
 
 def stamp(value):
     parsed = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
@@ -210,7 +250,17 @@ def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None
                     c['evidence_level'] == 'metadata_and_paths_only', -c['research_priority'], c['source'], c['mechanism']))
         shortlist = [card for _, card in select_diverse([(profile['id'], c) for c in ordered],
                                                         distinct_projects=False)]
-        results[profile['id']] = {'ideas': ordered[:12], 'shortlist': shortlist,
+        from coverage import fair_order
+        # Preserve evidence-quality bands, then share the finite card budget
+        # across pillars. A popular pillar cannot consume every saved slot.
+        balanced = []
+        for count in sorted({len(c['blockers']) for c in ordered}):
+            band = [c for c in ordered if len(c['blockers']) == count]
+            by_id = {c['id']: c for c in band}
+            names = fair_order(list(by_id), {c['id']: c['project_pillars'] for c in band},
+                               [p['id'] for p in profile.get('pillars', [])], now.hour)
+            balanced.extend(by_id[n] for n in names)
+        results[profile['id']] = {'ideas': balanced[:24], 'shortlist': shortlist,
             'suppressed_by_decision': suppressed, 'total_hypotheses': len(cards),
             'semantic_analysis_automated': False, 'product_changes_authorized': False}
     return results

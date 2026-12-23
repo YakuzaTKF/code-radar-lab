@@ -114,6 +114,143 @@
         "media download resume metadata stars:>=100",
         "yt-dlp download queue stars:>=50"
       ]
+    },
+    {
+      "id": "platform-delivery",
+      "keywords": [
+        "worker",
+        "edge",
+        "deploy",
+        "release",
+        "rollback",
+        "workflow"
+      ],
+      "seeds": [
+        "cloudflare/workers-sdk",
+        "cloudflare/workerd"
+      ],
+      "queries": [
+        "edge worker deployment recovery stars:>=20",
+        "release artifact provenance stars:>=20"
+      ]
+    },
+    {
+      "id": "data-consistency",
+      "keywords": [
+        "sqlite",
+        "database",
+        "transaction",
+        "migration",
+        "index",
+        "cache"
+      ],
+      "seeds": [
+        "sqlite/sqlite",
+        "duckdb/duckdb"
+      ],
+      "queries": [
+        "database migration recovery sqlite stars:>=20",
+        "incremental cache consistency stars:>=20"
+      ]
+    },
+    {
+      "id": "observability",
+      "keywords": [
+        "telemetry",
+        "trace",
+        "metric",
+        "report",
+        "error",
+        "progress"
+      ],
+      "seeds": [
+        "open-telemetry/opentelemetry-collector",
+        "prometheus/prometheus"
+      ],
+      "queries": [
+        "observability telemetry tracing pipeline stars:>=20"
+      ]
+    },
+    {
+      "id": "content-discovery",
+      "keywords": [
+        "search",
+        "sitemap",
+        "canonical",
+        "crawl",
+        "rss",
+        "metadata"
+      ],
+      "seeds": [
+        "GoogleChrome/lighthouse"
+      ],
+      "queries": [
+        "sitemap canonical content search stars:>=20"
+      ]
+    },
+    {
+      "id": "application-boundaries",
+      "keywords": [
+        "permission",
+        "origin",
+        "session",
+        "validation",
+        "sanitize",
+        "consent"
+      ],
+      "seeds": [
+        "dequelabs/axe-core"
+      ],
+      "queries": [
+        "web origin session validation security stars:>=20"
+      ]
+    },
+    {
+      "id": "financial-operations",
+      "keywords": [
+        "ledger",
+        "reconcile",
+        "receipt",
+        "idempot",
+        "transaction",
+        "audit"
+      ],
+      "seeds": [],
+      "queries": [
+        "ledger reconciliation idempotent stars:>=20"
+      ]
+    },
+    {
+      "id": "editorial-lifecycle",
+      "keywords": [
+        "draft",
+        "review",
+        "publish",
+        "revision",
+        "locale",
+        "template"
+      ],
+      "seeds": [],
+      "queries": [
+        "content publishing revision localization stars:>=20"
+      ]
+    },
+    {
+      "id": "quality-delivery",
+      "keywords": [
+        "workflow",
+        "build",
+        "dependency",
+        "artifact",
+        "benchmark",
+        "test"
+      ],
+      "seeds": [
+        "pytest-dev/pytest"
+      ],
+      "queries": [
+        "test impact selection build cache stars:>=20"
+      ]
     }
   ],
   "exploration": {

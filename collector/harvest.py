@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime as dt
 import json
+from itertools import groupby
 import os
 from pathlib import Path
 import re
@@ -19,6 +20,7 @@ from collection import (TREE_VERSION, SourceSkipped, source_tree, bounded_cache,
                         write_archives, collection_metrics, save_outputs)
 from discovery import (MECHANISMS, exploration_queries, select_sources, context_plan,
                        opportunities, brief, validate_inputs, stamp, mechanism_matches)
+from coverage import fair_order, evidence_paths, coverage_summary, comparison_queue
 
 
 class BudgetGitHub(GitHub):
@@ -165,7 +167,9 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
             if name not in seeds:
                 seeds.append(name)
             associations.setdefault(name, set()).add(profile['id'])
-    for profile in profiles:
+    search_offset = dt.datetime.now(dt.timezone.utc).hour % len(profiles)
+    search_profiles = profiles[search_offset:] + profiles[:search_offset]
+    for profile in search_profiles:
         for name in profile.get('seeds', []):
             if name not in seeds:
                 seeds.append(name)
@@ -217,6 +221,16 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                         key=lambda n: (previous.get(n, {}).get('observed_at', ''), n))
     from learning import adaptive_order
     ordered = adaptive_order(seeds + discovered, previous, associations, knowledge or {})
+    memberships = {n: set(associations.get(n, ())) | set(previous.get(n, {}).get('routed_profiles', []))
+                   for n in ordered}
+    # Keep unseen work ahead of recent revisits and preserve the age buckets
+    # established by adaptive_order. Balance only within equal freshness bands.
+    def freshness(name):
+        observed = previous.get(name, {}).get('observed_at')
+        return (bool(observed), int(max(0, (now-stamp(observed)).total_seconds()) // 3600) if observed else 0)
+    ordered = [name for _, band in groupby(ordered, key=freshness)
+               for name in fair_order(list(band), memberships,
+                                      [p['id'] for p in [*private_profiles, *profiles]], now.hour)]
     names = select_sources([], ordered, exploratory, previous, max_repos) if exploration or exploratory else ordered[:max_repos]
     state = dict(previous)
     for name in associations:
@@ -224,7 +238,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     snapshots, reused_count, changed_count, skipped_count = [], 0, 0, 0
     attempted, quota_deferred = set(), set()
     packs, new_pack_count = {}, 0
-    ranked, mechanism_cache = {}, {}
+    ranked, mechanism_cache, context_memberships, preferred_by_source = {}, {}, {}, {}
 
     def remaining():
         return client.limit - getattr(client, 'core_calls', client.calls) if type(getattr(client, 'calls', None)) is int and hasattr(client, 'limit') else float('inf')
@@ -260,36 +274,52 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
             fresh = [s for s in snapshots if s['source'] in wave]
             channels = route(fresh, profiles)
             private_routes = route(fresh, private_profiles) if private_profiles else {}
+            for profile_id, records in private_routes.items():
+                for item in records:
+                    context_memberships.setdefault(item['source'], set()).add(profile_id)
+            for snap in fresh:
+                snap['routed_profiles'] = sorted(context_memberships.get(snap['source'], ()))
             by_name = {s['source']: s for s in snapshots}
             for snap in fresh:
                 mechanism_cache[snap['source']] = mechanism_matches(snap)
+                related = [r for records in private_routes.values() for r in records
+                           if r['source'] == snap['source']]
+                preferred_by_source[snap['source']] = evidence_paths(related, mechanism_cache[snap['source']])
             for records in [*channels.values(), *private_routes.values()]:
                 for item in records:
                     if item['status'] == 'candidate':
                         value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
                         ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
             wave_new = 0
-            for name in context_plan(ranked, snapshots, len(snapshots), mechanisms=mechanism_cache):
+            plan = context_plan(ranked, snapshots, len(snapshots), mechanisms=mechanism_cache)
+            plan = fair_order(plan, context_memberships, [p['id'] for p in private_profiles], now.hour)
+            for name in plan:
                 if name in packs or len(packs) >= pack_limit:
                     continue
                 if wave_new >= 4 and offset + 15 < len(names):
                     break
                 snap = by_name[name]
                 existing = previous.get(name, {}).get('context_pack')
+                relevant = set(associations[name]) | context_memberships.get(name, set())
                 keywords = sorted({k for p in [*profiles, *private_profiles]
-                                   if p['id'] in associations[name] or name in previous
+                                   if p['id'] in relevant
                                    for k in [*p['keywords'], *(k for pillar in p.get('pillars', []) for k in pillar['keywords'])]})
                 if '__exploration' in associations[name]:
                     keywords = sorted(set(keywords) | {k for spec in MECHANISMS.values() for k in spec['terms']})
+                preferred = preferred_by_source.get(name, [])
+                max_files = 8 if preferred else 4
                 if (existing and existing.get('commit') == snap['commit']
                         and existing.get('format_version') == PACK_VERSION
-                        and existing.get('selection_keywords') == keywords):
+                        and existing.get('selection_keywords') == keywords
+                        and existing.get('preferred_paths', []) == preferred):
                     packs[name] = existing
                 else:
-                    if remaining() < 7:
+                    if remaining() < max_files + 3:
                         break
                     try:
-                        packs[name] = pack(client, name, snap['commit'], snap['entries'], keywords)
+                        packs[name] = pack(client, name, snap['commit'], snap['entries'], keywords,
+                                           max_chars=48_000 if preferred else 30_000,
+                                           preferred_paths=preferred, max_files=max_files)
                         new_pack_count += 1
                         wave_new += 1
                     except BudgetExhausted:
@@ -311,13 +341,14 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
              'search_api_requests': getattr(client, 'search_calls', None),
              'api_budget_remaining': int(remaining()) if remaining() != float('inf') else None,
              'complete': not errors, 'api_requests': client.calls if type(getattr(client, 'calls', None)) is int else None}
+    stats['context_selection_policy'] = 'balanced_profiles_targeted_evidence_v2'
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,
               'failures': errors, 'warnings': warnings}
     return report, state, snapshots
 
 
 def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
-            previous=None, metrics=None, archive=False, knowledge_context=None):
+            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None):
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
@@ -325,6 +356,7 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
     ideas = opportunities(profiles, snapshots, routes, memory=memory, leads=leads)
     semantic_ok = True
+    review = None
     if knowledge_context is not None:
         from semantic_filter import filter_or_quarantine
         files['data/research-opportunities-raw.json'] = ideas
@@ -335,6 +367,8 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
         report['stats']['semantic_accepted'] = review['accepted']
         report['stats']['semantic_quarantined'] = len(review['quarantined'])
     files['data/research-opportunities.json'] = ideas
+    files['data/research-coverage.json'] = coverage_summary(profiles, routes, ideas, review)
+    files['data/research-comparison-queue.json'] = comparison_queue(profiles, ideas, consumer_baselines or {})
     files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
     if archive:
         files['data/collection-metrics.json'] = collection_metrics(metrics, report['stats'], len(state))
@@ -408,6 +442,7 @@ def main():
         stage = 'private_storage_read'
         previous = vault.read('data/harvest-state.json', {}) if vault else {}
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
+        consumer_baselines = vault.read('data/research-consumer-baselines.json', {}) if vault else {}
         if vault:
             validate({'profiles': profiles})
         leads = vault.read('data/research-leads.json', []) if vault else []
@@ -447,7 +482,8 @@ def main():
             stage = 'private_storage_write'
             metrics = vault.read('data/collection-metrics.json', {})
             persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
-                    previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context)
+                    previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context,
+                    consumer_baselines=consumer_baselines)
             storage = 'saved_privately'
             heartbeat('saved' if report['stats']['complete'] and report['stats'].get('semantic_filter_available', True) else 'failed')
         # The only normal public log output: aggregate counts, never private identities.

@@ -19,7 +19,7 @@ def term_matches(term, text):
 
 def validate_research(profile):
     pillars = profile.get('pillars', [])
-    if not isinstance(pillars, list) or len(pillars) > 12:
+    if not isinstance(pillars, list) or len(pillars) > 24:
         raise ValueError('Invalid research pillars')
     ids = []
     for pillar in pillars:
