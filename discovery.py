@@ -138,12 +138,13 @@ def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None
     memory, leads = memory or [], leads or []
     validate_inputs(leads, memory)
     results = {}
+    mechanisms = {s['source']: mechanism_matches(s) for s in snapshots}
     for profile in profiles:
         routed = {r['source']: r for r in routes[profile['id']]}
         cards, suppressed = [], 0
         for snap in snapshots:
             current = routed.get(snap['source'])
-            for mechanism in mechanism_matches(snap):
+            for mechanism in mechanisms[snap['source']]:
                 spec = MECHANISMS[mechanism['id']]
                 targets = [p for p in profile.get('pillars', [])
                            if sum(k in spec['terms'] for k in p['keywords']) >= 2]
@@ -192,8 +193,8 @@ def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None
                     'evidence_review_required': True, 'integration_approved': False,
                     'next_step': 'Revisar o mecanismo no código e decidir se vale um experimento isolado.'})
         # One mechanism per source and one source per mechanism in the shortlist.
-        ordered = sorted(cards, key=lambda c: (bool(c['blockers']), -c['research_priority'],
-                    c['evidence_level'] == 'metadata_and_paths_only', c['source'], c['mechanism']))
+        ordered = sorted(cards, key=lambda c: (len(c['blockers']),
+                    c['evidence_level'] == 'metadata_and_paths_only', -c['research_priority'], c['source'], c['mechanism']))
         shortlist, used_sources, used_mechanisms = [], set(), set()
         for c in ordered:
             if c['source'] in used_sources or c['mechanism'] in used_mechanisms:
@@ -215,7 +216,8 @@ def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None
 
 def brief(results, stats):
     pool = [(identity, card) for identity, value in results.items() for card in value['shortlist']]
-    pool.sort(key=lambda pair: (bool(pair[1]['blockers']), -pair[1]['research_priority'], pair[1]['id']))
+    pool.sort(key=lambda pair: (len(pair[1]['blockers']),
+        pair[1]['evidence_level'] == 'metadata_and_paths_only', -pair[1]['research_priority'], pair[1]['id']))
     chosen, projects, sources = [], set(), set()
     for identity, card in pool:
         if identity in projects or card['source'] in sources:
