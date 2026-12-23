@@ -78,6 +78,8 @@ def validate_pointer(pointer):
     for key in ('previous', 'approved'):
         if pointer.get(key) is not None and not HEX.fullmatch(pointer[key]):
             raise SourceError('Knowledge pointer invalid')
+    if type(pointer.get('learning_paused', False)) is not bool:
+        raise SourceError('Knowledge pause state invalid')
     return pointer
 
 
@@ -146,6 +148,8 @@ class KnowledgeStore:
         active = pointer['active'] if pointer else None
         if degraded:
             raise SourceError('Knowledge recovery required before learning')
+        if pointer and pointer.get('learning_paused'):
+            raise SourceError('Knowledge learning is paused after recovery')
         if active != expected_active:
             raise SourceError('Knowledge active revision conflict')
         if not pointer:
@@ -182,8 +186,15 @@ class KnowledgeStore:
             raise SourceError('No valid knowledge recovery checkpoint')
         # Never reset a Git branch or delete collected source evidence.
         self.vault.save({POINTER: {**pointer, 'active': target, 'previous': pointer['active'],
+            'learning_paused': True,
             'restored_at': dt.datetime.now(dt.timezone.utc).isoformat()}}, expected_head=head)
         return target
+
+    def resume(self, expected_active):
+        _, pointer, head, degraded = self.load()
+        if degraded or not pointer or pointer['active'] != expected_active:
+            raise SourceError('Knowledge active revision conflict')
+        self.vault.save({POINTER: {**pointer, 'learning_paused': False}}, expected_head=head)
 
     def approve(self, identity, expected_active):
         head = self.vault.revision()

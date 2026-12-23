@@ -109,6 +109,34 @@ class KnowledgeTests(unittest.TestCase):
         with self.assertRaises(SourceError):
             store.publish(changed('stale'), one)
 
+    def test_rollback_freezes_learning_until_explicit_resume(self):
+        vault = MemoryVault()
+        store = KnowledgeStore(vault)
+        one = store.publish(changed('one'), None)
+        two = store.publish(changed('two'), one)
+        store.restore(expected_active=two)
+        self.assertTrue(vault.read(POINTER)['learning_paused'])
+        with self.assertRaises(SourceError):
+            store.publish(changed('pollution-again'), one)
+        store.resume(one)
+        store.publish(changed('fixed'), one)
+        self.assertEqual(store.load()[0], changed('fixed'))
+
+    def test_collection_keeps_saving_evidence_without_relearning_when_paused(self):
+        import harvest as h
+        from test_harvest import FakeAPI
+        vault = MemoryVault()
+        store = KnowledgeStore(vault)
+        one = store.publish(changed('one'), None)
+        two = store.publish(changed('two'), one)
+        store.restore(expected_active=two)
+        report, state, snapshots = h.harvest(FakeAPI(), {'profiles':[PROFILE]}, pack_limit=0)
+        h.persist(vault, report, state, snapshots, [PROFILE], memory=[], archive=True,
+                  knowledge_context=(changed('one'), one, True))
+        self.assertEqual(vault.read(POINTER)['active'], one)
+        self.assertTrue(vault.read('data/collection-metrics.json'))
+        self.assertTrue(report['stats']['knowledge_learning_paused'])
+
     def test_corrupted_approved_checkpoint_does_not_block_a_valid_previous_one(self):
         vault = MemoryVault()
         store = KnowledgeStore(vault)

@@ -66,6 +66,9 @@ def main():
             pass
         result = assess_health(vault.read('data/collector-heartbeat.json', {}),
             vault.read('data/collection-metrics.json', {}), knowledge_ok, runs)
+        if knowledge_ok and pointer.get('learning_paused'):
+            result['alerts'].append('knowledge_learning_paused_after_recovery')
+            result['status'] = 'alert'
         result['restore_drill'] = 'passed' if knowledge_ok else 'failed_or_uninitialized'
         vault.save({'data/monitor-status.json': result})
         # No private identities, source URLs, graph contents or exception messages.
