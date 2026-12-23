@@ -1,7 +1,7 @@
 name: Discover and package public sources
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '2,17,32,47 * * * *'
   workflow_dispatch:
     inputs:
       require_storage:
@@ -35,7 +35,7 @@ jobs:
         run: |
           storage_args=()
           if [ "$REQUIRE_STORAGE" = true ]; then storage_args+=(--require-storage); fi
-          python3 -B harvest.py --catalog catalog.json --out .radar-output --max-repos 120 --pack-limit 24 --api-budget 800 --search-size 20 "${storage_args[@]}"
+          python3 -B harvest.py --catalog catalog.json --out .radar-output --max-repos 500 --pack-limit 96 --api-budget 1000 --search-size 100 "${storage_args[@]}"
       - name: Remove transient results
         if: always()
         run: python3 -c 'import shutil; shutil.rmtree(".radar-output", ignore_errors=True)'
