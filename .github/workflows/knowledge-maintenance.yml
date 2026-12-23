@@ -10,6 +10,7 @@ on:
           - drill
           - restore
           - approve
+          - resume
         default: status
         required: true
       snapshot:
@@ -17,7 +18,7 @@ on:
         type: string
         required: false
       expected_active:
-        description: Exact current snapshot ID (required for restore or approval)
+        description: Exact current snapshot ID (required for restore, approval or resume)
         type: string
         required: false
 permissions:
