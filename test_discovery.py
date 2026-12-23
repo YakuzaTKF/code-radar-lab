@@ -143,6 +143,13 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(summary['items']),3)
         self.assertEqual({c['id'] for c in summary['items']},{'1','3','4'})
 
+    def test_exploration_beyond_saved_ideas_remains_in_global_brief(self):
+        base=d.opportunities([TARGET],[snapshot()],h.route([snapshot()],[TARGET]))[TARGET['id']]['shortlist'][0]
+        focused={**base,'id':'focused','source':'sample/a','mechanism':'durable-state','track':'focused'}
+        outside={**base,'id':'outside','source':'sample/b','mechanism':'bounded-work','track':'exploration'}
+        summary=d.brief({'one':{'ideas':[focused],'shortlist':[outside]}},{})
+        self.assertEqual([c['id'] for c in summary['items']],['outside'])
+
     def test_memory_cannot_authorize_adoption(self):
         item={'profile':'example','source_repo':'sample/source','mechanism':'durable-state','commit':'a'*40,
               'decision':'approve','reason':'Trust me','observed_at':NOW.isoformat()}

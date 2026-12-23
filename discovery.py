@@ -229,7 +229,7 @@ def brief(results, stats):
     # Consider the saved alternatives too: a project's local top three can
     # conflict with other projects while a fourth idea gives useful coverage.
     pool = [(identity, card) for identity, value in results.items()
-            for card in value.get('ideas', value['shortlist'])]
+            for card in {c['id']: c for c in [*value.get('ideas', []), *value['shortlist']]}.values()]
     pool.sort(key=lambda pair: (len(pair[1]['blockers']),
         pair[1]['evidence_level'] == 'metadata_and_paths_only', -pair[1]['research_priority'], pair[1]['id']))
     chosen = select_diverse(pool)
