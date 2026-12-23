@@ -93,7 +93,7 @@ class CollectionTests(unittest.TestCase):
         with patch.object(api, 'get', wraps=original) as calls:
             h.harvest(api, catalog, pack_limit=0, search_size=20, search_page=4)
         search = [call for call in calls.call_args_list if call.args[0] == '/search/repositories'][0]
-        self.assertEqual(search.args[1]['page'], 4)
+        self.assertEqual(search.args[1]['page'], 1)
         self.assertEqual(search.args[1]['per_page'], 20)
 
     def test_archive_roundtrip_and_cache_eviction_preserve_evidence(self):
@@ -292,6 +292,40 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(count,60)
         self.assertEqual(sum(len(call.args[0]) for call in classify.call_args_list),2*count)
         self.assertEqual(mechanisms.call_count,count)
+
+    def test_evidence_scan_stops_after_four_matching_paths(self):
+        import discovery
+        snap,_=h.analyze(FakeAPI(),'sample/source',{})
+        snap['entries']=[{'path':f'src/session_resume_{i}.py','mode':'100644','type':'blob'} for i in range(10000)]
+        with patch.object(discovery,'term_matches',wraps=discovery.term_matches) as match:
+            results=discovery.mechanism_matches(snap)
+        durable=next(r for r in results if r['id']=='durable-state')
+        self.assertEqual(durable['paths'],[f'src/session_resume_{i}.py' for i in range(4)])
+        self.assertLess(match.call_count,200)
+
+    def test_small_search_keeps_first_page_instead_of_requesting_empty_pages(self):
+        api=FakeAPI()
+        with patch.object(api,'get',return_value={'total_count':20,'items':[{'full_name':'sample/one'}]}) as get:
+            result=h.repository_search(api,'generic',100,5)
+        self.assertEqual(len(result['items']),1)
+        self.assertEqual(get.call_count,1)
+        self.assertEqual(get.call_args.args[1]['page'],1)
+
+    def test_large_search_retains_first_page_and_adds_valid_rotating_page(self):
+        api=FakeAPI()
+        replies=[{'total_count':150,'items':[{'full_name':'sample/first'}]},
+                 {'items':[{'full_name':'sample/second'}]}]
+        with patch.object(api,'get',side_effect=replies) as get:
+            result=h.repository_search(api,'generic',100,2)
+        self.assertEqual([v['full_name'] for v in result['items']],['sample/first','sample/second'])
+        self.assertEqual([call.args[1]['page'] for call in get.call_args_list],[1,2])
+
+    def test_recent_seed_does_not_displace_unseen_backlog(self):
+        api=FakeAPI()
+        _,state,_=h.harvest(api,{'profiles':[PROFILE]},pack_limit=0)
+        state['sample/new-source']={'source':'sample/new-source','observed_at':''}
+        report,_,snaps=h.harvest(api,{'profiles':[PROFILE]},state,max_repos=1,pack_limit=0)
+        self.assertEqual([s['source'] for s in snaps],['sample/new-source'])
 
 
 if __name__ == '__main__':
