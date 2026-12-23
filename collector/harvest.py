@@ -379,7 +379,7 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--catalog', default='catalog.json')
+    parser.add_argument('--catalog', default=str(Path(__file__).resolve().parents[1] / 'config' / 'catalog.json'))
     parser.add_argument('--out', required=True)
     parser.add_argument('--max-repos', type=int, default=500, choices=range(1, 501))
     parser.add_argument('--pack-limit', type=int, default=96, choices=range(0, 97))

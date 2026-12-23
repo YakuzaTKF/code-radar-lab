@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify collector offline
-        run: python3 -B -m unittest discover -s . -v
+        run: PYTHONPATH=collector python3 -B -m unittest discover -s tests -v
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .semantic-model
@@ -39,9 +39,9 @@ jobs:
           TOKENIZERS_PARALLELISM: 'false'
           SEMANTIC_MODEL_DIR: .semantic-model
         run: |
-          python3 -m pip install --user --disable-pip-version-check -r semantic-requirements.txt
-          python3 -B semantic_filter.py --prepare .semantic-model
-          python3 -B semantic_smoke.py
+          python3 -m pip install --user --disable-pip-version-check -r requirements/semantic.txt
+          python3 -B collector/semantic_filter.py --prepare .semantic-model
+          python3 -B collector/semantic_smoke.py
       - name: Discover public sources and save privately when configured
         env:
           SEMANTIC_MODEL_DIR: ${{ steps.semantic.outcome == 'success' && '.semantic-model' || '' }}
@@ -53,7 +53,7 @@ jobs:
         run: |
           storage_args=()
           if [ "$REQUIRE_STORAGE" = true ]; then storage_args+=(--require-storage); fi
-          python3 -B harvest.py --catalog catalog.json --out .radar-output --max-repos 500 --pack-limit 96 --api-budget 1000 --search-size 100 "${storage_args[@]}"
+          python3 -B collector/harvest.py --catalog config/catalog.json --out .radar-output --max-repos 500 --pack-limit 96 --api-budget 1000 --search-size 100 "${storage_args[@]}"
       - name: Remove transient results
         if: always()
         run: python3 -c 'import shutil; shutil.rmtree(".radar-output", ignore_errors=True)'

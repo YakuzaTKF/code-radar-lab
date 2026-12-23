@@ -1,0 +1,200 @@
+# Code Radar Lab
+
+Minerador de referências técnicas com **Python padrão e GitHub Actions**. Busca projetos públicos, verifica sinais de qualidade e monta contexto compacto de arquivos úteis. Código público; destinos, perfis reais, resultados e histórico de pesquisa ficam em um armazém privado separado.
+
+## O que já faz
+
+- Descobre por cinco assuntos genéricos: mineração/contexto, agentes/memória, navegador/desktop, mídia e qualidade web. `config/catalog.json` inclui as referências iniciais e buscas com limites mínimos de popularidade; stars apenas reduzem ruído.
+- Pesquisa além das fontes iniciais. Até 500 fontes por rodada, três consultas de análise simultâneas, orçamento de até 1.000 tentativas HTTP à API e até 96 pacotes de contexto. Cada chamada pode fazer até três tentativas curtas para erros transitórios.
+- Identifica cada análise pelo commit. Com estado privado configurado, reaproveita a árvore e o contexto de fontes sem mudança; atualiza metadados e check-runs. Resultados descobertos além do orçamento ficam adiados, sem afirmar cobertura total.
+- Separa licença, arquivo de licença, relevância, atividade, caminhos de testes e resultados declarados de CI. Falha de CI observada exige revisão. O coletor não executa testes dos projetos minerados.
+- Seleciona até quatro arquivos de código e tenta incluir um teste. Exclui symlinks, builds, assets e binários; registra limites, arquivos ignorados e padrões de credenciais. Esse filtro não equivale a uma varredura completa de segredos.
+- Gera contexto JSON por fonte, com caminhos, símbolos, trechos, origem, commit e hashes. Até 30 mil caracteres por fonte e oito mil por arquivo; estimativa de tokens por caracteres, explicitamente aproximada. Não remove comentários nem usa Tree-sitter.
+- Reclassifica as fontes para cada perfil privado e salva filas separadas por consumidor, em um único commit no armazém. Fontes que falharam preservam seu estado anterior, mas não aparecem como análise fresca. Descobertas de páginas anteriores continuam na fila de atualização, em vez de sumirem na busca seguinte.
+
+Veja [Referências técnicas](references.md) para os arquivos de Repomix, Gitingest, PyDriller, Perceval e Scorecard que orientaram as decisões. O código do coletor é próprio; essas ferramentas não são instaladas no runner.
+
+## Execução pública, resultados privados
+
+O workflow `Discover and package public sources` roda no runner padrão Ubuntu do repositório público, a cada 15 minutos e por execução manual. Ele publica **apenas contagens agregadas** no resumo. Não cria artifacts, issues, releases ou commits públicos com dados coletados. Arquivos temporários são removidos ao final.
+
+Para persistência, configure estes **Actions secrets** no coletor:
+
+| Secret | Valor e escopo |
+| --- | --- |
+| `VAULT_REPOSITORY` | `owner/repository` do armazém privado; não coloque o destino no YAML público |
+| `VAULT_TOKEN` | Token com Contents: read/write restrito somente ao armazém, ou token equivalente de GitHub App |
+
+O `GITHUB_TOKEN` do runner consulta apenas fontes públicas. A credencial do armazém é usada pelo cliente de persistência; não é fornecida aos projetos minerados. O armazém deve ser privado e conter `profiles.json`, no formato de `config/profiles.example.json`. O campo opcional `target_repository` documenta o consumidor, sem conceder acesso ou escrever nele.
+
+Sem os secrets, a execução manual pode fazer uma pesquisa de verificação: gera contagens e descarta resultados temporários. **Ela não salva no armazém nem faz análise incremental entre rodadas.** O agendamento diário exige persistência e termina com erro se ela não estiver configurada; nunca informa uma gravação que não ocorreu.
+
+Os workflows que recebem a credencial executam apenas no branch padrão, por `schedule` ou `workflow_dispatch`; não executam em PRs. Alterações no código e nos workflows desse branch precisam de revisão por quem administra o coletor.
+
+## Rodar e testar
+
+Requer Python 3.10+; não há instalação de pacotes Python.
+
+```sh
+PYTHONPATH=collector python3 -B -m unittest discover -s tests -v
+python3 -B collector/harvest.py --catalog config/catalog.json --out /private/survey --max-repos 500 --pack-limit 96 --api-budget 1000 --search-size 100
+```
+
+`GH_TOKEN` é recomendado para limites de API. Para exigir persistência use `--require-storage`. Não passe credenciais em argumentos nem arquivos versionados. `vault_store.py` salva apenas JSON sob `data/`; não altera configuração, código ou workflows no armazém. Conflitos de atualização são rejeitados sem forçar o histórico.
+
+## Exportar uma seleção para revisão
+
+```sh
+python3 collector/radar.py export --repo owner/source --commit COMMIT_SHA_COMPLETO --path src/example.py --out /private/bundles/selection-001
+```
+
+A exportação é explícita e inclui arquivos de licença/notices da raiz com proveniência. Contextos compactos contêm trechos e podem truncar uma licença longa: são referências para análise, não um bundle pronto para redistribuição. Verifique cabeçalhos, dependências e licenças por arquivo antes de incorporar qualquer trecho.
+
+O comando legado `radar.py collect` continua disponível para configurações privadas; `harvest.py` é o motor do workflow público.
+
+## Modelo híbrido
+
+Cada proposta deve indicar uma opção: dependência consolidada, adaptação licenciada ou implementação própria inspirada no conceito. Registre dor atendida, origem, compatibilidade, custo de manutenção e teste de aceite. Pontuação, popularidade e presença de testes não provam utilidade nem segurança. A integração nos consumidores permanece uma mudança revisável.
+
+## X / Twitter
+
+Adaptador em `radar.py`, desativado por padrão e fora deste workflow público. Requer credencial, acesso e orçamento no provedor. Pesquisa recente de até sete dias, até três consultas de dez posts, guardando IDs e links. Consultas por `conversation_id` podem localizar respostas recentes. A integração real ainda precisa de validação com credenciais; os testes usam dados sintéticos.
+
+## Documentação oficial
+
+- [GitHub Actions: cobrança e uso](https://docs.github.com/en/actions/concepts/billing-and-usage)
+- [GitHub Actions: escopo do GITHUB_TOKEN](https://docs.github.com/en/actions/concepts/security/github_token)
+- [GitHub API: check-runs](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)
+- [X: busca recente](https://docs.x.com/x-api/posts/search-posts-recent)
+
+
+## Coleta contínua e histórico
+
+A rotina verifica a cota nos minutos 02, 17, 32 e 47 de cada hora. Sem cota suficiente, sai sem substituir os dados salvos. O limite efetivo é a cota primária disponível do token do GitHub, consultada ao iniciar, com até mil tentativas HTTP nessa cota por rodada, incluindo retries. As buscas sempre incluem a primeira página e, quando há resultados suficientes, acrescentam uma página rotativa válida. Usam o limite separado informado pelo GitHub, com espaçamento entre chamadas; o total de chamadas pode incluir também buscas e a consulta gratuita de cota. Não há uma franquia diária fixa configurada: as cotas são por hora. A coleta usa até 100 resultados por consulta e alterna páginas por hora. Referências revisitadas há menos de uma hora não tomam a frente de fontes ainda não analisadas. Fontes novas e antigas entram numa fila preservada; lotes de 15 análises alternam com até quatro novos contextos, evitando gastar toda a cota só em metadados. O motor continua enquanto houver trabalho elegível e cota. Guardas de 500 fontes e 96 seleções de contexto limitam memória e execução; não são promessas de volume. O GitHub pode atrasar ou omitir agendamentos.
+
+Quando a cota acaba, o trabalho restante é adiado explicitamente, sem tentar furar o limite nem transformar o adiamento em erro de fonte. Pacotes interrompidos por cota não são apresentados como completos. As três sugestões para o proprietário permanecem separadas do volume coletado. Não há expansão de credenciais, serviços pagos ou execução de código minerado.
+
+Árvores grandes ou truncadas recebem leitura por subárvores, limitada a 24 chamadas extras e 16 mil entradas por fonte. Essa amostra é marcada como parcial e exige revisão; não vira aprovação automática. Repositórios confirmados como vazios por metadados e erro 409 ficam sete dias em espera. Outros conflitos continuam sendo erros.
+
+As evidências comprimidas ficam por fonte e commit em `data/sources/`. O catálogo privado usa formato 3 e `context_pack_references` para apontar a essas evidências, evitando duplicar os textos. O cache de trabalho preserva até 1,4 MB de árvores/contextos e uma fila limitada de referências recentes; a limpeza do cache não apaga os arquivos históricos. `data/runs/<dia>/<execução>-<tentativa>.json` guarda a fila descoberta, as fontes analisadas, referências aos arquivos, sugestões e limitações de cada rodada. `data/collection-metrics.json` soma os últimos 90 dias de observações. Saídas maiores usam lotes de armazenamento dentro dos limites, e o estado da rodada é atualizado por último.
+
+## Conhecimento versionado, saúde e recuperação
+
+O coletor agora constrói um grafo privado de projetos, pilares, problemas, mecanismos,
+hipóteses e evidências. A fila favorece fontes inéditas, cobertura baixa e decisões
+explícitas de estudo, preservando a reserva de exploração. Rejeições continuam
+restritas ao mecanismo e commit observados, com validade; a coleta não transforma
+uma hipótese em adoção aprovada.
+
+Cada atualização da memória cria um snapshot em
+`data/knowledge/snapshots/<sha256>.json`. O snapshot contém o grafo, as decisões,
+protocolos de experimento e a revisão exata do armazém que ancora suas evidências.
+O coletor persiste o estado anterior antes da primeira atualização, verifica o novo
+snapshot após gravá-lo e só então troca `data/knowledge/current.json` atomicamente,
+com comparação de revisão e sem forçar histórico. Uma interrupção mantém o ponteiro
+anterior. Artefatos de coleta em vários lotes podem existir antes da promoção;
+leitores da memória devem resolver a geração ativa e sua `vault_revision`.
+
+Esses snapshots são **append-only por política do aplicativo e verificáveis por
+hash**, com histórico Git. Não são armazenamento WORM: um administrador com acesso
+ao repositório ainda pode alterar ou apagar o histórico. Não há backup em outro
+provedor nem promessa de recuperação se o próprio repositório inteiro desaparecer.
+Não se alteram credenciais ou permissões para implementar esta política.
+
+Validação estrutural não significa qualidade semântica. `approved` só muda por uma
+revisão explícita. Uma geração estruturalmente corrompida usa a aprovada ou a anterior
+válida e exige restauração antes de aprender novamente. Poluição semântica que
+preserve o esquema exige identificação e reversão explícitas; não é detectável só
+por hash. Sem checkpoint recuperável, o sistema falha de modo fechado.
+
+Com as credenciais já configuradas, as operações são:
+
+```sh
+python3 -B collector/research_admin.py status
+python3 -B collector/research_admin.py drill
+python3 -B collector/research_admin.py restore --expected-active ID_ATUAL
+python3 -B collector/research_admin.py restore --snapshot ID_DESTINO --expected-active ID_ATUAL
+python3 -B collector/research_admin.py approve --snapshot ID_REVISADO --expected-active ID_ATUAL
+```
+
+A restauração troca somente a geração ativa; não reseta a branch nem apaga coletas.
+O tempo depende da API; nenhum RTO de segundos é garantido sem medição em produção.
+`KnowledgeStore.read_evidence()` lê a evidência na revisão Git preservada, mesmo que
+um arquivo de mesmo caminho tenha mudado depois.
+
+O workflow `Research health and recovery watchdog` tem agenda independente a cada
+15 minutos. Ele detecta ausência de heartbeat por 90 minutos, execução presa por
+30 minutos, falha recente, acervo sem gravação por três horas (exceto espera de cota),
+queda de rendimento e problemas de integridade. Revalida a leitura de um checkpoint
+em memória sem mover o ponteiro. Grava detalhes privados em `data/monitor-status.json`
+e termina com erro se houver alertas; os logs públicos têm apenas contagens. As
+notificações de workflow dependem das preferências de Actions da conta; não foi
+configurado envio externo de e-mail/Slack. Se o próprio GitHub não disparar os dois
+agendamentos, este watchdog também pode atrasar: não é um monitor externo independente.
+
+As sugestões recebem revisão crítica determinística, alternativas quando observadas
+e protocolos de experimento. Isso não é revisão semântica por um modelo. O avaliador
+`research_lab.py` executa apenas funções próprias, em processo separado com limites
+de tempo/memória, recebendo JSON: verifica perda/duplicação, trabalho limitado e
+contratos de entrada. Nunca executa código minerado e não comprova benefício por
+passar em fixtures sintéticas. Experimentos com implementações reais ficam preparados
+para revisão de fonte, licença, isolamento e comparação com baseline. Não são
+executados automaticamente pelo coletor.
+
+O workflow manual `Knowledge checkpoint controls` oferece as operações de manutenção
+sem transportar credenciais para outro computador. `restore` e `approve` exigem o
+ID exato da geração ativa; uma atualização concorrente faz a operação falhar sem
+sobrescrever a memória. O comando `drill` é somente leitura e não reverte a geração
+ativa. Os IDs são hashes de conteúdo; dados e perfis continuam no armazém privado.
+
+Após qualquer restauração, `learning_paused` fica ativo: as coletas continuam
+salvando evidências, mas a memória restaurada não é reaprendida automaticamente.
+Isso evita repetir a contaminação na rodada seguinte. O monitor sinaliza a pausa.
+Depois de corrigir a causa, `resume --expected-active ID_ATUAL` libera novas gerações;
+a operação também está disponível no workflow manual. Aprovar um checkpoint não
+retira essa pausa. A coleta usa as decisões do checkpoint durante a pausa.
+
+## Filtro de relevância semântica e quarentena
+
+A promoção de sugestões usa agora embeddings multilíngues locais, com
+[paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2),
+revisão `a3ded7f4d0d725c6fc251504622d65b2516a3aa1`, licença Apache-2.0.
+A inferência usa ONNX quantizado em CPU e tokenização/mean pooling conforme o modelo.
+Pesos e tokenizer são conferidos por SHA-256 antes de carregar. Não se baixa código
+Python do modelo, não se executa código minerado, não há API de IA paga e os textos
+privados não são enviados ao Hugging Face: só os arquivos públicos do modelo são
+baixados. O cache de Actions contém exclusivamente esses arquivos públicos.
+
+O filtro compara trechos reais de implementação com os objetivos/critérios do pilar
+e com a pergunta do mecanismo. O texto da sugestão gerada não é usado como evidência
+para pontuar a própria sugestão. Commit incompatível, código insuficiente, falta de
+CI/licença, restrição a referência e texto com instruções suspeitas impedem promoção.
+Implementações quase idênticas na mesma frente são sinalizadas como repetição.
+Os limiares iniciais são 0,28 para necessidade e 0,30 para mecanismo; são parâmetros
+conservadores experimentais, **não probabilidades nem precisão medida em produção**.
+Similaridade não demonstra causalidade, correção, ausência de vulnerabilidades ou
+benefício; continua necessária revisão semântica crítica e teste de aceite real.
+
+O material bruto continua preservado. `data/research-opportunities-raw.json` mantém
+as propostas antes da triagem e `data/semantic-review.json` registra pontuações e
+motivos de quarentena. A saída curta e os novos experimentos recebem apenas ideias
+triadas. Hipóteses antigas sem triagem ficam rotuladas como em quarentena na geração
+seguinte; consumidores do grafo devem ignorá-las para recomendar ações. O filtro
+pode produzir zero sugestões e pode gerar falsos negativos. Até 200 cartões são
+triados por rodada; excedentes ficam adiados em quarentena, sem aprovação implícita.
+
+Se o modelo falhar, a coleta continua salvando os dados públicos no acervo privado,
+mas não libera sugestões brutas nem promove uma nova memória. A rodada termina com
+falha visível e o watchdog sinaliza indisponibilidade. O preparo do modelo ocorre
+sem as credenciais do acervo; os testes offline seguem usando apenas a biblioteca
+padrão. O teste bilíngue com o modelo real verifica três distinções conhecidas e não
+é um benchmark de utilidade das descobertas.
+
+O armazenamento tenta novamente apenas leituras com falhas transitórias. Escritas
+com resposta perdida são reconciliadas pela identidade exata do commit, sem repetir
+o PATCH ou forçar histórico. Falha de rede é distinta de integridade: indisponibilidade
+não dispara rollback. O ponteiro ativo tem uma cópia de recuperação atualizada na
+mesma transação; corrupção só do ponteiro pode ser reparada com pausa de aprendizado.
+O ensaio de recuperação também confere uma amostra de evidência comprimida, seu
+hash, fonte e commit na revisão preservada. Não é uma auditoria integral do acervo,
+nem uma cópia externa independente do GitHub.

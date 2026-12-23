@@ -23,4 +23,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
           VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
-        run: python3 -B monitoring.py
+        run: python3 -B collector/monitoring.py
