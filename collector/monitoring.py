@@ -8,6 +8,7 @@ from discovery import stamp
 from knowledge_store import KnowledgeStore
 from radar import GitHub, SourceError, REPO
 from vault_store import Vault
+from evolution import evolve
 
 
 def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None):
@@ -77,7 +78,17 @@ def main():
             result['alerts'].append('knowledge_learning_paused_after_recovery')
             result['status'] = 'alert'
         result['restore_drill'] = 'passed' if knowledge_ok else 'failed_or_uninitialized'
-        vault.save({'data/monitor-status.json': result})
+        head = vault.revision()
+        heartbeat = vault.read('data/collector-heartbeat.json', {}, ref=head)
+        outputs = {}
+        if knowledge_ok and heartbeat.get('status') == 'saved' and not result['alerts']:
+            outputs = evolve(heartbeat['run_id'],
+                vault.read('data/research-coverage.json', {}, ref=head),
+                vault.read('data/research-measurements.json', {}, ref=head),
+                vault.read('data/research-evolution.json', {}, ref=head))
+        result['evolution_advanced'] = bool(outputs)
+        outputs['data/monitor-status.json'] = result
+        vault.save(outputs, expected_head=head)
         # No private identities, source URLs, graph contents or exception messages.
         print(json.dumps({'monitor_status': result['status'], 'alert_count': len(result['alerts']),
                           'restore_drill': result['restore_drill']}))
