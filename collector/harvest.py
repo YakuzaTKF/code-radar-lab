@@ -21,6 +21,8 @@ from collection import (TREE_VERSION, SourceSkipped, source_tree, bounded_cache,
 from discovery import (MECHANISMS, exploration_queries, select_sources, context_plan,
                        opportunities, brief, validate_inputs, stamp, mechanism_matches)
 from coverage import fair_order, evidence_paths, coverage_summary, comparison_queue, partition_outputs
+from diagnostics import failure_record, validate_source
+from department import measurements
 
 
 class BudgetGitHub(GitHub):
@@ -107,6 +109,7 @@ def analyze(client, name, old):
         tree_complete = old.get('tree_evidence_complete', True)
     else:
         entries, tree_complete = source_tree(client, name, commit)
+    validate_source(metadata, entries, commit)
     warnings = [] if tree_complete else ['tree_sampled_with_limits']
     try:
         checks = ci_evidence(client, name, commit)
@@ -149,7 +152,7 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None):
     profiles = validate(catalog)
     leads = leads or []
     validate_inputs(leads, [])
@@ -267,7 +270,9 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 except BudgetExhausted:
                     quota_deferred.add(name)
                 except SourceError as error:
-                    errors.append({'source': name, 'error': str(error)})
+                    errors.append({'source': name, 'error': failure_record(error, 'source_analysis')})
+                except (ValueError, KeyError, TypeError, AttributeError) as error:
+                    errors.append({'source': name, 'error': failure_record(error, 'source_analysis')})
             # Interleave context with discovery so a large backlog cannot spend
             # all available quota before any useful source excerpts are read.
             snapshots.sort(key=lambda s: s['source'])
@@ -285,11 +290,14 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 related = [r for records in private_routes.values() for r in records
                            if r['source'] == snap['source']]
                 preferred_by_source[snap['source']] = evidence_paths(related, mechanism_cache[snap['source']])
-            for records in [*channels.values(), *private_routes.values()]:
+            for profile_id, records in [*channels.items(), *private_routes.items()]:
                 for item in records:
                     if item['status'] == 'candidate':
-                        value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
-                        ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
+                        gap_ids = {p['id'] for p in (prior_coverage or {}).get(profile_id, {}).get('pillars', [])
+                                   if not p.get('screened_ideas')}
+                        gap_count = sum(p['id'] in gap_ids for p in item.get('matched_pillars', []))
+                        value = (item.get('research_priority', 0), gap_count, len(item.get('matched_pillars', [])), item['score'])
+                        ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0, 0)), value)
             wave_new = 0
             plan = context_plan(ranked, snapshots, len(snapshots), mechanisms=mechanism_cache)
             plan = fair_order(plan, context_memberships, [p['id'] for p in private_profiles], now.hour)
@@ -326,6 +334,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                         break
                     except SourceError:
                         warnings.append({'source': name, 'warning': 'context_pack_unavailable'})
+                    except (ValueError, KeyError, TypeError, AttributeError) as error:
+                        errors.append({'source': name, 'error': failure_record(error, 'context_pack')})
                 if name in packs:
                     state[name]['context_pack'] = packs[name]
     snapshots.sort(key=lambda s: s['source'])
@@ -369,6 +379,8 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
     files['data/research-opportunities.json'] = ideas
     files['data/research-coverage.json'] = coverage_summary(profiles, routes, ideas, review)
     files['data/research-comparison-queue.json'] = comparison_queue(profiles, ideas, consumer_baselines or {})
+    files.update(measurements(report['stats'], files['data/research-coverage.json'], ideas, review,
+                              files['data/research-comparison-queue.json']))
     files.update(partition_outputs(profiles, routes, ideas, review,
                                    files['data/research-comparison-queue.json'], snapshots))
     files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
@@ -426,12 +438,13 @@ def main():
     stage = 'configuration'
     vault = None
     recovered = False
+    diagnostic = None
     def heartbeat(status):
         if vault:
             vault.save({'data/collector-heartbeat.json': {'schema_version': 1, 'status': status,
                 'observed_at': dt.datetime.now(dt.timezone.utc).isoformat(),
                 'run_id': os.getenv('GITHUB_RUN_ID', ''), 'stage': stage,
-                'recovery_performed': recovered}})
+                'recovery_performed': recovered, 'failure': diagnostic}})
     try:
         config = json.loads(Path(args.catalog).read_text())
         validate(config)
@@ -445,6 +458,7 @@ def main():
         previous = vault.read('data/harvest-state.json', {}) if vault else {}
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
         consumer_baselines = vault.read('data/research-consumer-baselines.json', {}) if vault else {}
+        prior_coverage = vault.read('data/research-coverage.json', {}) if vault else {}
         if vault:
             validate({'profiles': profiles})
         leads = vault.read('data/research-leads.json', []) if vault else []
@@ -475,7 +489,7 @@ def main():
         search_page = dt.datetime.now(dt.timezone.utc).hour % 5 + 1
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
                                           routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page,
-                                          knowledge=graph)
+                                          knowledge=graph, prior_coverage=prior_coverage)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
@@ -496,7 +510,7 @@ def main():
                                           + json.dumps(summary, indent=2) + '\n```\n')
         return int(not report['stats']['complete'] or not report['stats'].get('semantic_filter_available', True)
                    or (args.require_storage and not vault))
-    except (SourceError, ValueError, OSError, KeyError, TypeError) as error:
+    except (SourceError, ValueError, OSError, KeyError, TypeError, AttributeError) as error:
         # Only allowlisted codes and stages are public. Never stringify private
         # exceptions, HTTP bodies, request paths, filenames or credentials.
         known = {
@@ -510,11 +524,17 @@ def main():
             'Both private storage secrets must be configured': 'storage_secrets_incomplete'
         }
         code = ('storage_http_' + str(error.status)) if isinstance(error, StorageHTTP) else known.get(str(error), 'unclassified')
+        diagnostic = failure_record(error, stage)
+        if code == 'unclassified':
+            code = diagnostic['code']
         try:
             heartbeat('failed')
+            run = os.getenv('GITHUB_RUN_ID', '')
+            if vault and run.isdigit():
+                vault.save({'data/failures/' + run + '.json': diagnostic})
         except (SourceError, ValueError, OSError, KeyError, TypeError):
             pass
-        print(json.dumps({'stage': stage, 'error': code, 'storage': 'not_saved'}), file=sys.stderr)
+        print(json.dumps({'stage': stage, 'error': code, 'diagnostic': diagnostic, 'storage': 'not_saved'}), file=sys.stderr)
         return 1
 
 

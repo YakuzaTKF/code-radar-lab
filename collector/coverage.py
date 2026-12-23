@@ -128,6 +128,8 @@ def partition_outputs(profiles, routes, ideas, review, comparisons, snapshots):
                 scores = value.get('semantic_review', {}).get('scores', {})
                 if 'pillar_need_similarity' in scores:
                     scores['pillar_need_similarity'] = {pid: scores['pillar_need_similarity'][pid]}
+                if 'joint_passage_counts' in scores:
+                    scores['joint_passage_counts'] = {pid: scores['joint_passage_counts'][pid]}
                 return value
             screened = [scoped(c) for c in ideas.get(identity, {}).get('ideas', [])
                         if pid in c['project_pillars']

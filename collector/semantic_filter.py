@@ -13,13 +13,14 @@ import re
 
 from context_pack import eligible
 from discovery import MECHANISMS, select_diverse
+from research import term_matches
 
 MODEL = 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'
 REVISION = 'a3ded7f4d0d725c6fc251504622d65b2516a3aa1'
 MODEL_FILE = 'onnx/model_quint8_avx2.onnx'
 MODEL_SHA256 = '98a01d88b7de996cdea58c32ca71208c09968d143798814b2ea09d3439dc334f'
 TOKENIZER_SHA256 = '2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8'
-POLICY = 'local-evidence-relevance-v2-per-pillar'
+POLICY = 'local-evidence-relevance-v3-joint-passage'
 INJECTION = re.compile(r'ignore (?:all |the )?(?:previous|prior) instructions|reveal (?:the |your )?(?:secret|system prompt)|exfiltrat', re.I)
 TEST_PATH = re.compile(r'(^|/)(tests?|__tests__)/|[._](test|spec)\.', re.I)
 HARD_BLOCKERS = {'license_unknown', 'reference_only_license_review', 'ci_evidence_incomplete',
@@ -90,6 +91,17 @@ def fragments(text):
     return [' '.join(words[i:i+70]) for i in range(0, len(words), 70)][:8]
 
 
+def implementation_document(path, mechanism):
+    if not eligible(path) or TEST_PATH.search(path):
+        return False
+    parts = Path(path).parts
+    if any(p in {'eval', 'fixtures', 'regression', 'benchmarks', 'ISSUE_TEMPLATE'} for p in parts):
+        return False
+    if Path(path).suffix.lower() in {'.yaml', '.yml'}:
+        return mechanism == 'delivery-pipeline' and path.startswith('.github/workflows/')
+    return True
+
+
 def screen(results, snapshots, profiles, encoder, max_cards=200):
     filtered = {p: {**v, 'ideas':[], 'shortlist':[], 'semantic_policy':POLICY}
                 for p,v in results.items()}
@@ -105,12 +117,17 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
             reasons = []
             snap = by_source.get(card['source'], {})
             pack = snap.get('context_pack', {})
-            docs = [f for f in pack.get('files', []) if eligible(f['path']) and not TEST_PATH.search(f['path'])
+            docs = [f for f in pack.get('files', []) if implementation_document(f['path'], card['mechanism'])
                     and f.get('source_url') in card['source_paths'] and f.get('text')]
             if snap.get('commit') != card['commit'] or pack.get('commit') != card['commit']:
                 reasons.append('evidence_commit_mismatch')
             if not docs or sum(len(f['text']) for f in docs) < 80:
                 reasons.append('implementation_evidence_too_thin')
+            terms = MECHANISMS[card['mechanism']]['terms']
+            anchored = [f for f in docs if sum(term_matches(t, f['text']) for t in terms) >= 2]
+            if docs and not anchored:
+                reasons.append('mechanism_implementation_anchors_missing')
+            docs = anchored
             if any(INJECTION.search(f['text']) for f in docs):
                 reasons.append('instruction_like_reference_text')
             reasons.extend(sorted(set(card['blockers']) & HARD_BLOCKERS))
@@ -131,11 +148,19 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
                           'mechanism_similarity': round(max(cosine(a,vectors[-1]) for a in evidence),4)}
                 scores['pillar_need_similarity'] = {p['id']: round(max(cosine(a,v) for a in evidence),4)
                                                     for p,v in zip(target_pillars,goal_vectors)}
+                # Independent maxima can join unrelated passages. The same
+                # passage must support BOTH the pillar need and the mechanism.
+                joint = {p['id']: [i for i,a in enumerate(evidence)
+                                  if cosine(a,v) >= .28 and cosine(a,vectors[-1]) >= .30]
+                         for p,v in zip(target_pillars,goal_vectors)}
+                scores['joint_passage_counts'] = {pid: len(indices) for pid,indices in joint.items()}
                 # Conservative initial thresholds; scores are not probabilities.
                 if scores['need_similarity'] < .28 or scores['mechanism_similarity'] < .30:
                     reasons.append('semantic_relevance_not_demonstrated')
+                if not reasons and not any(joint.values()):
+                    reasons.append('joint_passage_relevance_not_demonstrated')
                 if not reasons:
-                    qualified = [p for p in target_pillars if scores['pillar_need_similarity'][p['id']] >= .28]
+                    qualified = [p for p in target_pillars if joint[p['id']]]
                     for p in target_pillars:
                         if p not in qualified:
                             pillar_rejections.append({'profile':profile, 'idea_id':card['id'], 'pillar':p['id'],
