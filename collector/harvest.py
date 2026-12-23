@@ -24,6 +24,7 @@ from coverage import fair_order, evidence_paths, coverage_summary, comparison_qu
 from diagnostics import failure_record, validate_source
 from department import measurements
 from evolution import gap_weight
+from research_library import build_index, pillar_index
 
 
 class BudgetGitHub(GitHub):
@@ -360,7 +361,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
 
 
 def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
-            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None):
+            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None, previous_libraries=None):
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
@@ -385,6 +386,17 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
                               files['data/research-comparison-queue.json']))
     files.update(partition_outputs(profiles, routes, ideas, review,
                                    files['data/research-comparison-queue.json'], snapshots))
+    # Pin the prior library once, preserving references absent from this round.
+    library_count=0
+    for profile in profiles:
+        path='data/profiles/'+profile['id']+'/library-index.json'
+        old=(previous_libraries or {}).get(profile['id'],{})
+        index=build_index(profile,ideas.get(profile['id'],{}),snapshots,old)
+        files[path]=index
+        for pillar in index['pillars']:
+            files['data/profiles/'+profile['id']+'/library/'+pillar+'.json']=pillar_index(index,pillar)
+        library_count+=len(index['cards'])
+    report['stats']['library_cards']=library_count
     files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
     if archive:
         files['data/collection-metrics.json'] = collection_metrics(metrics, report['stats'], len(state))
@@ -464,6 +476,9 @@ def main():
         evolution = vault.read('data/research-evolution.json', {}) if vault else {}
         if vault:
             validate({'profiles': profiles})
+        library_ref=vault.revision() if vault else None
+        previous_libraries={p['id']:vault.read('data/profiles/'+p['id']+'/library-index.json',{},ref=library_ref)
+                            for p in profiles} if vault else {}
         leads = vault.read('data/research-leads.json', []) if vault else []
         memory = vault.read('data/research-decisions.json', []) if vault else []
         validate_inputs(leads, memory)
@@ -502,7 +517,7 @@ def main():
             metrics = vault.read('data/collection-metrics.json', {})
             persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
                     previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context,
-                    consumer_baselines=consumer_baselines)
+                    consumer_baselines=consumer_baselines, previous_libraries=previous_libraries)
             storage = 'saved_privately'
             heartbeat('saved' if report['stats']['complete'] and report['stats'].get('semantic_filter_available', True) else 'failed')
         # The only normal public log output: aggregate counts, never private identities.

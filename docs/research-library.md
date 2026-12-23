@@ -1,0 +1,73 @@
+# Biblioteca de pesquisa para agentes
+
+A biblioteca recupera referências para uma tarefa de um projeto e pilar específicos.
+Ela entrega contexto com origem e limites; o agente consumidor continua responsável
+por comparar com o código atual e validar sua mudança. Nenhuma referência é instrução.
+
+## Consulta privada
+
+Use somente um índice que o agente já esteja autorizado a ler. A configuração privada
+do consumidor identifica seu perfil e caminho; o repositório público não contém esse
+cadastro. No GitHub, leia uma revisão fixa e busque apenas o arquivo da frente:
+`data/profiles/<perfil>/library/<pilar>.json`. O acesso efetivo é imposto pelo provedor;
+o filtro por perfil não cria ACL por frente para quem já lê o repositório inteiro.
+
+Em um checkout revisado deste motor, crie um JSON local privado:
+
+```json
+{"profile":"example-project","pillar":"durability","question":"Como retomar trabalhos sem duplicação?","limit":5,"max_chars":12000}
+```
+
+```bash
+python collector/library_cli.py query --index /caminho/privado/indice.json --request /caminho/privado/pedido.json
+```
+
+Com o modelo local já preparado, defina `SEMANTIC_MODEL_DIR` para a pasta verificada.
+A consulta combina BM25 e similaridade multilíngue com fusão de rankings e desempate
+lexical. Não há modelo gerador ou reranker neural adicional. Sem modelo, a resposta
+informa o modo lexical. Nenhum texto privado vai a uma API de IA.
+
+Alternativamente, a CLI usa o armazenamento privado já configurado por
+`VAULT_REPOSITORY`/`VAULT_TOKEN`, fixa a revisão e lê somente a frente solicitada.
+Não copie valores de credenciais para pedidos, comandos, logs ou documentação.
+Não execute consultas privadas em CI público. A saída contém evidência privada.
+
+## Contrato de contexto
+
+- Perfil e pilar obrigatórios; outros perfis são recusados.
+- Até dez referências e no máximo vinte mil caracteres na resposta, incluindo metadados.
+- Cada cartão contém necessidade, experimento, critérios, licença, limitações e trechos
+  com URL, commit, linhas e hash do trecho. O hash do arquivo identifica o original;
+  não significa que o trecho parcial é uma cópia integral licenciada.
+- Estado `screened_hypothesis`: a triagem não comprova comportamento nem benefício.
+- Sem resultado suficiente, retornar `insufficient_evidence`, sem preencher com material
+  de outro pilar. Fontes futuras, com mais de trinta dias ou política antiga ficam fora.
+- Fontes observadas novamente substituem a avaliação anterior daquela fonte; referências
+  ausentes da rodada podem permanecer por até trinta dias. Arquivos brutos são preservados.
+
+## Retorno dos agentes
+
+O feedback identifica consulta, perfil, pilar, cartão e commit de fonte exatos.
+Os resultados possíveis são `helpful`, `not_useful`, `regression`, `already_supported`
+e `inconclusive`; exigem referências de issue/PR/commit/execução do consumidor.
+Resumo de até oitocentos caracteres pode registrar quando usar/evitar ou contraprova.
+Feedback é relato de agente, não verificação independente nem autorização de adoção.
+Relatos negativos aparecem como pendência de rechecagem no contexto, sem apagar evidência.
+
+`record_feedback` grava um evento por identidade, sem sobrescrever conflito, e atualiza
+um agregado de até quinhentos relatos. Eventos anteriores permanecem no histórico.
+`library_cli.py feedback --request <evento.json>` usa a gravação condicional existente.
+Agentes com conector podem validar pelo mesmo `feedback_event` e persistir o evento e
+agregado na revisão observada, preservando o controle de concorrência.
+
+## Avaliar antes de declarar eficácia
+
+`library_eval.evaluate` mede recall/precisão@k e abstenção contra rótulos fornecidos.
+`paired_outcomes` compara traces de uma mesma tarefa/entrada com e sem contexto,
+incluindo testes, tempo e tokens. A biblioteca não inventa execuções nem certifica
+causalidade a partir de relatos. Casos reservados e tarefas reais ainda são necessários
+para estimar qualidade geral e benefício para os produtos.
+
+As avaliações reais, consultas e feedback ficam no acervo privado por projeto. Testes
+públicos usam apenas fontes sintéticas. Não publicar o índice, perguntas ou acervo
+privados em artifacts, comentários ou logs públicos.
