@@ -82,3 +82,29 @@ As cotas da API, limites de memória, arquivos, armazenamento e recusas não sã
 para fabricar volume. Um contexto maior pode reduzir a quantidade de fontes lidas na
 mesma cota; avalie cobertura e utilidade, não apenas bytes. Os limiares semânticos e
 os bloqueios de CI, licença e integridade permanecem separados e não foram relaxados.
+
+## Medição e continuidade — versão 3
+
+O coletor grava `data/research-measurements.json` com rendimento por cem requisições
+core, reutilização, cobertura com fontes e com ideias triadas, concentração por fonte
+e motivos de quarentena. Taxa de aceitação não é precisão. Precisão, recall e benefício
+permanecem sem valor até existir uma avaliação independente apropriada.
+
+Cada produto recebe `research-next-actions.json` com tarefas por frente e uma amostra
+de revisão que reserva decisões aceitas e recusadas. A cobertura anterior alimenta
+a prioridade dos contextos: dentro das políticas de qualidade e urgência existentes,
+frentes sem ideia triada recebem prioridade. Uma lacuna não vira aprovação automática.
+
+A triagem exige que o mesmo fragmento sustente a necessidade e o mecanismo. Também
+exige ao menos dois termos do mecanismo no texto de uma implementação, sem usar só
+nomes de caminhos. Essa é uma verificação lexical adicional, não compreensão factual.
+Formulários de issues e fixtures de avaliação não valem como implementação. YAML é
+evidência apenas de pipeline de entrega em `.github/workflows/`. Limiares não mudam.
+
+Respostas malformadas de uma fonte são isoladas e registradas sem apagar a evidência
+anterior. Leituras com falha de rede têm até três tentativas, todas debitadas da cota.
+Não há repetição indiscriminada de gravações. Falhas registram tipo, fase e linhas
+de módulos próprios; mensagens, variáveis, credenciais e caminhos privados não são
+publicados. O heartbeat e `data/failures/<run>.json` preservam esse diagnóstico quando
+o armazenamento está disponível. Um log histórico sem esses detalhes não permite
+reconstruir retroativamente uma causa específica com certeza.

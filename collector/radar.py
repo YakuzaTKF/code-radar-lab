@@ -68,6 +68,9 @@ def request_json(host, path, token='', params=None, before_request=None):
             # Do not echo response bodies, queries or credentials to CI logs.
             raise SourceHTTP(host, error.code) from None
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            if attempt < 2:
+                time.sleep(attempt+1)
+                continue
             raise SourceError(f'{host}: network or invalid response') from None
     raise SourceError('Retry budget exhausted')
 
