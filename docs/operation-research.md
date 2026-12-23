@@ -34,6 +34,20 @@ caminho, tipo, tamanho, padrões de credenciais e licença continuam aplicáveis
 | `data/research-comparison-queue.json` | Comparações preparadas; execução, benefício e adoção permanecem falsos |
 | `data/research-consumer-baselines.json` | Repositório, commit e data observados por acesso autorizado |
 | `data/research-plan.json` | Escopo e etapas do programa de pesquisa |
+| `data/research-workspaces.json` | Índice de navegação por produto; não contém resultados misturados |
+| `data/profiles/<perfil>/research-index.json` | Índice das frentes de um único produto |
+| `data/profiles/<perfil>/pillars/<frente>.json` | Fontes, ideias, quarentena e comparações daquela frente |
+
+Cada frente recebe um arquivo próprio, incluindo frentes sem resultados. Uma fonte
+pode ser citada por várias frentes, mas os caminhos sugeridos e as propostas são
+recortados para a frente do arquivo. Evidências brutas ficam no arquivo histórico
+da fonte e commit e são referenciadas, sem replicar textos entre produtos.
+As saídas gerais anteriores continuam para compatibilidade e auditoria; a entrada
+recomendada para trabalho é o índice do produto e, depois, o arquivo de sua frente.
+
+A triagem semântica agora mede a relação com cada pilar separadamente. Uma pontuação
+alta para uma necessidade não libera a mesma proposta para outra necessidade com
+baixa similaridade. Rejeições por pilar são registradas, sem reduzir os limiares.
 
 A identidade do consumidor expira para fins de comparação após sete dias. O runner
 público não recebe credencial dos consumidores e não atualiza essa identidade por

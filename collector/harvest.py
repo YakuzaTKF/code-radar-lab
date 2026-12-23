@@ -20,7 +20,7 @@ from collection import (TREE_VERSION, SourceSkipped, source_tree, bounded_cache,
                         write_archives, collection_metrics, save_outputs)
 from discovery import (MECHANISMS, exploration_queries, select_sources, context_plan,
                        opportunities, brief, validate_inputs, stamp, mechanism_matches)
-from coverage import fair_order, evidence_paths, coverage_summary, comparison_queue
+from coverage import fair_order, evidence_paths, coverage_summary, comparison_queue, partition_outputs
 
 
 class BudgetGitHub(GitHub):
@@ -369,6 +369,8 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
     files['data/research-opportunities.json'] = ideas
     files['data/research-coverage.json'] = coverage_summary(profiles, routes, ideas, review)
     files['data/research-comparison-queue.json'] = comparison_queue(profiles, ideas, consumer_baselines or {})
+    files.update(partition_outputs(profiles, routes, ideas, review,
+                                   files['data/research-comparison-queue.json'], snapshots))
     files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
     if archive:
         files['data/collection-metrics.json'] = collection_metrics(metrics, report['stats'], len(state))
