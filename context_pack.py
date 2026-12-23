@@ -3,7 +3,7 @@ import ast
 import hashlib
 from pathlib import PurePosixPath
 import re
-from radar import safe_source_path, SourceError
+from radar import safe_source_path, SourceError, BudgetExhausted
 
 PACK_VERSION = 1
 CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp'}
@@ -83,6 +83,8 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000):
                               'sha256': hashlib.sha256(raw).hexdigest(), 'source_bytes': len(raw),
                               'excerpt_chars': len(excerpt), 'truncated': len(text) > len(excerpt),
                               'symbols': symbols(path, text), 'text': excerpt})
+        except BudgetExhausted:
+            raise
         except (SourceError, UnicodeDecodeError):
             skipped.append({'path': path, 'reason': 'unavailable_or_non_utf8'})
     return {'source': name, 'commit': commit, 'format_version': PACK_VERSION,
@@ -90,3 +92,4 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000):
             'integration_approved': False, 'license_review_required': True,
             'characters': used, 'estimated_tokens_chars_div_4': (used + 3)//4,
             'token_estimate_is_exact': False, 'files': documents, 'skipped': skipped}
+

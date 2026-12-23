@@ -97,7 +97,7 @@ def bounded_cache(state, max_bytes=1_400_000):
     for name in sorted(compact, key=lambda n: (compact[n].get('observed_at', ''), n)):
         if len(compact) <= 5000:
             break
-        if compact[name].get('archive_path'):
+        if compact[name].get('archive_path') or not compact[name].get('commit'):
             del compact[name]
     if len(json.dumps(compact, ensure_ascii=False).encode()) > 5_000_000:
         raise SourceError('Discovery index exceeds format limit')
@@ -145,3 +145,34 @@ def collection_metrics(previous, stats, source_count, now=None):
     result.update(schema_version=1, tracked_sources=source_count, last_run=now.isoformat(),
                   days=dict(sorted(days.items())[-90:]))
     return result
+
+
+def save_outputs(vault, files):
+    """Publish large outputs in bounded batches; advance run/cache last."""
+    final = {path: value for path, value in files.items() if path.startswith('data/runs/')
+             or path in ('data/harvest-state.json', 'data/collection-metrics.json', 'data/research-brief.json')}
+    batches, batch, size = [], {}, 0
+    for path, value in files.items():
+        if path in final:
+            continue
+        cost = len(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()) + 1
+        if cost > 4_900_000:
+            raise SourceError('Storage byte budget exceeded')
+        if batch and (size + cost > 4_900_000 or len(batch) >= 30):
+            batches.append(batch)
+            batch, size = {}, 0
+        batch[path], size = value, size + cost
+    final_cost = sum(len(json.dumps(v, ensure_ascii=False, separators=(',', ':')).encode())+1 for v in final.values())
+    if final_cost > 4_900_000:
+        raise SourceError('Storage byte budget exceeded')
+    if batch and size + final_cost <= 4_900_000 and len(batch) + len(final) <= 35:
+        batch.update(final)
+        batches.append(batch)
+    else:
+        if batch:
+            batches.append(batch)
+        if final:
+            batches.append(final)
+    for batch in batches:
+        vault.save(batch)
+    return len(files)

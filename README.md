@@ -5,7 +5,7 @@ Minerador de referências técnicas com **Python padrão e GitHub Actions**. Bus
 ## O que já faz
 
 - Descobre por cinco assuntos genéricos: mineração/contexto, agentes/memória, navegador/desktop, mídia e qualidade web. `catalog.json` inclui as referências iniciais e buscas com limites mínimos de popularidade; stars apenas reduzem ruído.
-- Pesquisa além das fontes iniciais. Até 120 fontes por rodada, três consultas de análise simultâneas, orçamento de até 800 tentativas HTTP à API e até 24 pacotes de contexto. Cada chamada pode fazer até três tentativas curtas para erros transitórios.
+- Pesquisa além das fontes iniciais. Até 500 fontes por rodada, três consultas de análise simultâneas, orçamento de até 1.000 tentativas HTTP à API e até 96 pacotes de contexto. Cada chamada pode fazer até três tentativas curtas para erros transitórios.
 - Identifica cada análise pelo commit. Com estado privado configurado, reaproveita a árvore e o contexto de fontes sem mudança; atualiza metadados e check-runs. Resultados descobertos além do orçamento ficam adiados, sem afirmar cobertura total.
 - Separa licença, arquivo de licença, relevância, atividade, caminhos de testes e resultados declarados de CI. Falha de CI observada exige revisão. O coletor não executa testes dos projetos minerados.
 - Seleciona até quatro arquivos de código e tenta incluir um teste. Exclui symlinks, builds, assets e binários; registra limites, arquivos ignorados e padrões de credenciais. Esse filtro não equivale a uma varredura completa de segredos.
@@ -16,7 +16,7 @@ Veja [RESEARCH.md](RESEARCH.md) para os arquivos de Repomix, Gitingest, PyDrille
 
 ## Execução pública, resultados privados
 
-O workflow `Discover and package public sources` roda no runner padrão Ubuntu do repositório público, a cada hora e por execução manual. Ele publica **apenas contagens agregadas** no resumo. Não cria artifacts, issues, releases ou commits públicos com dados coletados. Arquivos temporários são removidos ao final.
+O workflow `Discover and package public sources` roda no runner padrão Ubuntu do repositório público, a cada 15 minutos e por execução manual. Ele publica **apenas contagens agregadas** no resumo. Não cria artifacts, issues, releases ou commits públicos com dados coletados. Arquivos temporários são removidos ao final.
 
 Para persistência, configure estes **Actions secrets** no coletor:
 
@@ -37,7 +37,7 @@ Requer Python 3.10+; não há instalação de pacotes Python.
 
 ```sh
 python3 -B -m unittest discover -s . -v
-python3 -B harvest.py --catalog catalog.json --out /private/survey --max-repos 120 --pack-limit 24 --api-budget 800 --search-size 20
+python3 -B harvest.py --catalog catalog.json --out /private/survey --max-repos 500 --pack-limit 96 --api-budget 1000 --search-size 100
 ```
 
 `GH_TOKEN` é recomendado para limites de API. Para exigir persistência use `--require-storage`. Não passe credenciais em argumentos nem arquivos versionados. `vault_store.py` salva apenas JSON sob `data/`; não altera configuração, código ou workflows no armazém. Conflitos de atualização são rejeitados sem forçar o histórico.
@@ -70,10 +70,10 @@ Adaptador em `radar.py`, desativado por padrão e fora deste workflow público. 
 
 ## Coleta contínua e histórico
 
-A rotina está configurada para o minuto 17 de cada hora (até 24 rodadas diárias; o GitHub pode atrasar ou omitir agendamentos). Cada rodada pode analisar 120 fontes e selecionar 24 pacotes: tetos de 2.880 análises e 576 seleções por dia, não promessas de fontes únicas ou novos pacotes. As buscas públicas usam até 20 resultados por consulta e alternam entre cinco páginas; mecanismos exploratórios também mudam por hora. As três sugestões para o proprietário continuam separadas do volume coletado.
+A rotina verifica a cota nos minutos 02, 17, 32 e 47 de cada hora. Sem cota suficiente, sai sem substituir os dados salvos. O limite efetivo é a cota primária disponível do token do GitHub, consultada ao iniciar, com até mil tentativas HTTP nessa cota por rodada, incluindo retries. As buscas usam o limite separado informado pelo GitHub, com espaçamento entre chamadas; o total de chamadas pode incluir também buscas e a consulta gratuita de cota. Não há uma franquia diária fixa configurada: as cotas são por hora. A coleta usa até 100 resultados por consulta e alterna páginas por hora. Fontes novas e antigas entram numa fila preservada; lotes de 15 análises alternam com até quatro novos contextos, evitando gastar toda a cota só em metadados. O motor continua enquanto houver trabalho elegível e cota. Guardas de 500 fontes e 96 seleções de contexto limitam memória e execução; não são promessas de volume. O GitHub pode atrasar ou omitir agendamentos.
 
-O coletor consulta a cota disponível antes de começar, reserva 50 chamadas e limita a rodada a 800 tentativas HTTP, incluindo retries. Buscas são espaçadas; cota de busca esgotada interrompe novas pesquisas. Não há expansão de credenciais, serviços pagos ou execução de código minerado.
+Quando a cota acaba, o trabalho restante é adiado explicitamente, sem tentar furar o limite nem transformar o adiamento em erro de fonte. Pacotes interrompidos por cota não são apresentados como completos. As três sugestões para o proprietário permanecem separadas do volume coletado. Não há expansão de credenciais, serviços pagos ou execução de código minerado.
 
-Árvores grandes ou truncadas recebem leitura por subárvores, limitada a 24 chamadas extras e 16 mil entradas por fonte. Essa amostra é marcada como parcial e exige revisão; não vira aprovação automática. Repositórios confirmados como vazios por metadados e erro 409 ficam sete dias em espera, sem invalidar a coleta inteira. Outros conflitos continuam sendo erros.
+Árvores grandes ou truncadas recebem leitura por subárvores, limitada a 24 chamadas extras e 16 mil entradas por fonte. Essa amostra é marcada como parcial e exige revisão; não vira aprovação automática. Repositórios confirmados como vazios por metadados e erro 409 ficam sete dias em espera. Outros conflitos continuam sendo erros.
 
-Antes de atualizar o resumo privado, o motor grava evidências comprimidas por fonte e commit em `data/sources/`, em lotes de até 20 arquivos e quatro MB. O cache de trabalho é independente dos arquivos permanentes: conserva referências e até 1,4 MB de árvores/contextos, com até cinco mil referências arquivadas recentes. `data/runs/<dia>/<execução>-<tentativa>.json` preserva a lista de fontes, referências aos arquivos, sugestões e limitações de cada rodada. `data/collection-metrics.json` soma os últimos 90 dias de atividade; execuções manuais também entram nessas contagens. A cobertura diária é medida em observações, não em repositórios únicos.
+As evidências comprimidas ficam por fonte e commit em `data/sources/`. O catálogo privado usa formato 3 e `context_pack_references` para apontar a essas evidências, evitando duplicar os textos. O cache de trabalho preserva até 1,4 MB de árvores/contextos e uma fila limitada de referências recentes; a limpeza do cache não apaga os arquivos históricos. `data/runs/<dia>/<execução>-<tentativa>.json` guarda a fila descoberta, as fontes analisadas, referências aos arquivos, sugestões e limitações de cada rodada. `data/collection-metrics.json` soma os últimos 90 dias de observações. Saídas maiores usam lotes de armazenamento dentro dos limites, e o estado da rodada é atualizado por último.
