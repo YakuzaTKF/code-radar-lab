@@ -8,7 +8,7 @@ from vault_store import Vault
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['status', 'restore', 'approve', 'drill'])
+    parser.add_argument('action', choices=['status', 'restore', 'approve', 'drill', 'resume'])
     parser.add_argument('--snapshot')
     parser.add_argument('--expected-active')
     args = parser.parse_args()
@@ -16,7 +16,13 @@ def main():
     state, pointer, _, degraded = store.load()
     if args.action == 'status':
         print(json.dumps({'initialized': pointer is not None, 'degraded': degraded,
+                          'learning_paused': bool(pointer and pointer.get('learning_paused')),
                           'active': pointer['active'] if pointer else None}))
+    elif args.action == 'resume':
+        if not args.expected_active:
+            parser.error('--expected-active is required for changes')
+        store.resume(args.expected_active)
+        print(json.dumps({'resumed': True}))
     elif args.action == 'restore':
         if not args.expected_active:
             parser.error('--expected-active is required for changes')

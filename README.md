@@ -141,8 +141,15 @@ passar em fixtures sintéticas. Experimentos com implementações reais ficam pr
 para revisão de fonte, licença, isolamento e comparação com baseline. Não são
 executados automaticamente pelo coletor.
 
-O workflow manual `Knowledge checkpoint controls` oferece as mesmas quatro operações
+O workflow manual `Knowledge checkpoint controls` oferece as operações de manutenção
 sem transportar credenciais para outro computador. `restore` e `approve` exigem o
 ID exato da geração ativa; uma atualização concorrente faz a operação falhar sem
 sobrescrever a memória. O comando `drill` é somente leitura e não reverte a geração
 ativa. Os IDs são hashes de conteúdo; dados e perfis continuam no armazém privado.
+
+Após qualquer restauração, `learning_paused` fica ativo: as coletas continuam
+salvando evidências, mas a memória restaurada não é reaprendida automaticamente.
+Isso evita repetir a contaminação na rodada seguinte. O monitor sinaliza a pausa.
+Depois de corrigir a causa, `resume --expected-active ID_ATUAL` libera novas gerações;
+a operação também está disponível no workflow manual. Aprovar um checkpoint não
+retira essa pausa. A coleta usa as decisões do checkpoint durante a pausa.

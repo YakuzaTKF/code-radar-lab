@@ -356,11 +356,14 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
         if knowledge_context is not None:
             from knowledge_store import KnowledgeStore
             from learning import build_knowledge
-            old_graph, expected_active = knowledge_context
-            candidate = build_knowledge(old_graph, profiles, ideas, snapshots, memory or [])
-            identity = KnowledgeStore(vault).publish(candidate, expected_active)
-            report['stats']['knowledge_generation_saved'] = True
-            report['stats']['knowledge_hypotheses'] = candidate['coverage']['hypotheses']
+            old_graph, expected_active, *options = knowledge_context
+            paused = bool(options and options[0])
+            report['stats']['knowledge_learning_paused'] = paused
+            if not paused:
+                candidate = build_knowledge(old_graph, profiles, ideas, snapshots, memory or [])
+                KnowledgeStore(vault).publish(candidate, expected_active)
+                report['stats']['knowledge_generation_saved'] = True
+                report['stats']['knowledge_hypotheses'] = candidate['coverage']['hypotheses']
         return count
     return vault.save(files)
 
@@ -411,7 +414,10 @@ def main():
                 store.restore(expected_active=pointer['active'])
                 recovered = True
                 graph, pointer, _, degraded = store.load()
-            knowledge_context = (graph, pointer['active'] if pointer else None)
+            paused = bool(pointer and pointer.get('learning_paused'))
+            if paused:
+                memory = graph['decisions']
+            knowledge_context = (graph, pointer['active'] if pointer else None, paused)
         stage = 'public_discovery'
         client = BudgetGitHub(os.getenv('GH_TOKEN', ''), limit=args.api_budget)
         client.fit_available_quota()
