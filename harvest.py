@@ -10,11 +10,13 @@ import re
 import sys
 import urllib.parse
 
-from radar import GitHub, SourceError, assess, validate
+from radar import GitHub, SourceError, SourceHTTP, assess, validate, request_json
 from context_pack import pack, PACK_VERSION
 from vault_store import Vault, StorageHTTP
 from research import enrich, rank_key, agenda_summary
 from research_state import compact_state, read_entries
+from collection import (TREE_VERSION, SourceSkipped, source_tree, bounded_cache,
+                        write_archives, collection_metrics)
 from discovery import (MECHANISMS, exploration_queries, select_sources, context_plan,
                        opportunities, brief, validate_inputs, stamp)
 
@@ -27,12 +29,31 @@ class BudgetGitHub(GitHub):
         self.limit = limit
         self.lock = threading.Lock()
 
-    def get(self, path, params=None):
+    def reserve(self, path):
+        import time
         with self.lock:
             if self.calls >= self.limit:
                 raise SourceError('API request budget exhausted')
+            if path.startswith('/search/'):
+                if getattr(self, 'search_remaining', 1) <= 0:
+                    raise SourceError('Search request budget exhausted')
+                if hasattr(self, 'search_remaining'):
+                    self.search_remaining -= 1
+                delay = max(0, getattr(self, 'next_search', 0) - time.monotonic())
+                if delay:
+                    time.sleep(delay)
+                self.next_search = time.monotonic() + 2.1
             self.calls += 1
-        return super().get(path, params)
+
+    def get(self, path, params=None):
+        # Count physical HTTP attempts, including retries, not logical requests.
+        return request_json('api.github.com', path, self.token, params, before_request=self.reserve)
+
+    def fit_available_quota(self):
+        resources = self.get('/rate_limit').get('resources', {})
+        remaining = resources.get('core', {}).get('remaining', 0)
+        self.limit = min(self.limit, self.calls + max(0, remaining - 50))
+        self.search_remaining = resources.get('search', {}).get('remaining', 0)
 
 
 def ci_evidence(client, name, commit):
@@ -49,19 +70,20 @@ def ci_evidence(client, name, commit):
 def analyze(client, name, old):
     metadata = client.public_repo(name)
     ref = urllib.parse.quote(metadata['default_branch'], safe='')
-    commit = client.get('/repos/' + name + '/commits/' + ref)['sha']
-    reused = old.get('commit') == commit and ('entries' in old or 'entries_zlib_base64' in old)
+    try:
+        commit = client.get('/repos/' + name + '/commits/' + ref)['sha']
+    except SourceHTTP as error:
+        if error.status == 409 and metadata.get('size') == 0:
+            raise SourceSkipped('empty_repository') from None
+        raise
+    reused = (old.get('commit') == commit and ('entries' in old or 'entries_zlib_base64' in old)
+              and old.get('tree_version', TREE_VERSION) == TREE_VERSION)
     if reused:
         entries = read_entries(old)
+        tree_complete = old.get('tree_evidence_complete', True)
     else:
-        tree = client.get('/repos/' + name + '/git/trees/' + commit, {'recursive': '1'})
-        if tree.get('truncated'):
-            raise SourceError('Incomplete tree')
-        entries = [{k: e[k] for k in ('path', 'type', 'mode', 'size') if k in e}
-                   for e in tree.get('tree', []) if e.get('type') == 'blob']
-        if len(entries) > 16_000:
-            raise SourceError('Tree exceeds source budget')
-    warnings = []
+        entries, tree_complete = source_tree(client, name, commit)
+    warnings = [] if tree_complete else ['tree_sampled_with_limits']
     try:
         checks = ci_evidence(client, name, commit)
     except SourceError:
@@ -70,8 +92,11 @@ def analyze(client, name, old):
     meta = {k: metadata.get(k) for k in ('description', 'language', 'topics', 'license', 'pushed_at',
                                        'archived', 'disabled', 'stargazers_count', 'default_branch')}
     snapshot = {'source': name, 'commit': commit, 'metadata': meta, 'entries': entries,
-                'ci_evidence': checks, 'warnings': warnings,
+                'ci_evidence': checks, 'warnings': warnings, 'tree_version': TREE_VERSION,
+                'tree_evidence_complete': tree_complete,
                 'observed_at': dt.datetime.now(dt.timezone.utc).isoformat()}
+    if reused and old.get('context_pack'):
+        snapshot['context_pack'] = old['context_pack']
     return snapshot, reused
 
 
@@ -80,6 +105,9 @@ def record(snapshot, profile):
     result = {'source': snapshot['source'], 'commit': snapshot['commit'],
               'url': 'https://github.com/' + snapshot['source'],
               'ci_evidence': snapshot['ci_evidence'], **assess(snapshot['metadata'], paths, profile)}
+    if not snapshot.get('tree_evidence_complete', True):
+        result['status'] = 'review'
+        result['reasons'].append('incomplete_tree_evidence')
     if snapshot['ci_evidence'].get('failed', 0):
         result['status'] = 'review'
         result['reasons'].append('reported_ci_failure')
@@ -97,7 +125,7 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1):
     profiles = validate(catalog)
     leads = leads or []
     validate_inputs(leads, [])
@@ -123,7 +151,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
         for query in profile.get('queries', []):
             try:
                 response = client.get('/search/repositories', {'q': query + ' is:public archived:false',
-                                      'per_page': 5, 'sort': 'updated'})
+                                      'per_page': search_size, 'page': search_page, 'sort': 'updated'})
                 if response.get('incomplete_results'):
                     errors.append({'channel': profile['id'], 'error': 'incomplete_search'})
                 for repo in response.get('items', []):
@@ -140,7 +168,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
         for mechanism, query in exploration_queries():
             try:
                 response = client.get('/search/repositories', {'q': query + ' is:public archived:false',
-                                      'per_page': 5, 'sort': 'updated'})
+                                      'per_page': search_size, 'page': search_page, 'sort': 'updated'})
                 if response.get('incomplete_results'):
                     errors.append({'channel': 'exploration', 'error': 'incomplete_search'})
                 for repo in response.get('items', []):
@@ -149,13 +177,22 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                     exploratory.add(name)
             except SourceError as error:
                 errors.append({'channel': 'exploration', 'error': str(error)})
-    # Explicit sources first, with a reserved share for unfamiliar mechanisms.
+    # Preserve prior discoveries and rotate refresh work through the backlog.
+    now = dt.datetime.now(dt.timezone.utc)
+    cooling = {name for name, old in previous.items() if old.get('retry_after')
+               and stamp(old['retry_after']) > now}
+    for name in previous:
+        associations.setdefault(name, set())
+    seeds = [n for n in seeds if n not in cooling]
+    for name in cooling:
+        associations.pop(name, None)
+    exploratory -= cooling
 
     discovered = sorted(set(associations) - set(seeds),
                         key=lambda n: (previous.get(n, {}).get('observed_at', ''), n))
     names = select_sources(seeds, discovered, exploratory, previous, max_repos) if exploration or exploratory else (seeds + discovered)[:max_repos]
-    state = {n: v for n, v in previous.items() if n in associations}
-    snapshots, reused_count, changed_count = [], 0, 0
+    state = dict(previous)
+    snapshots, reused_count, changed_count, skipped_count = [], 0, 0, 0
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {pool.submit(analyze, client, name, previous.get(name, {})): name for name in names}
         for future in as_completed(futures):
@@ -167,6 +204,11 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 reused_count += int(reused)
                 changed_count += int(not reused)
                 warnings.extend({'source': name, 'warning': w} for w in snap['warnings'])
+            except SourceSkipped as error:
+                skipped_count += 1
+                state[name] = {'source': name, 'observed_at': now.isoformat(),
+                               'retry_after': (now + dt.timedelta(days=7)).isoformat(),
+                               'skip_reason': str(error)}
             except SourceError as error:
                 # Prior snapshot remains in state but is not reported as fresh evidence.
                 errors.append({'source': name, 'error': str(error)})
@@ -180,12 +222,12 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
             if item['status'] == 'candidate':
                 value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
                 ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
-    packs = {}
+    packs, new_pack_count = {}, 0
     for name in context_plan(ranked, snapshots, pack_limit):
         snap = by_name[name]
         existing = previous.get(name, {}).get('context_pack')
         keywords = sorted({k for p in [*profiles, *private_profiles]
-                           if p['id'] in associations[name]
+                           if p['id'] in associations[name] or name in previous
                            for k in [*p['keywords'], *(k for pillar in p.get('pillars', []) for k in pillar['keywords'])]})
         if '__exploration' in associations[name]:
             keywords = sorted(set(keywords) | {k for spec in MECHANISMS.values() for k in spec['terms']})
@@ -196,27 +238,48 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
         else:
             try:
                 packs[name] = pack(client, name, snap['commit'], snap['entries'], keywords)
+                new_pack_count += 1
             except SourceError:
                 warnings.append({'source': name, 'warning': 'context_pack_unavailable'})
         if name in packs:
             state[name]['context_pack'] = packs[name]
-    stats = {'discovered': len(associations), 'analyzed': len(snapshots), 'changed_or_new': changed_count,
+    stats = {'discovered': len(associations), 'accumulated_sources': len(state),
+             'skipped_empty': skipped_count, 'cooldown_sources': len(cooling), 'analyzed': len(snapshots), 'changed_or_new': changed_count,
              'unchanged_tree_reused': reused_count, 'deferred_by_budget': max(0, len(associations)-len(names)),
              'exploratory_analyzed': sum(s['source'] in exploratory for s in snapshots),
-             'packs': len(packs), 'failures': len(errors), 'warnings': len(warnings),
-             'complete': not errors, 'api_requests': getattr(client, 'calls', None)}
+             'packs': len(packs), 'new_context_packs': new_pack_count, 'sampled_sources': sum(not s.get('tree_evidence_complete', True) for s in snapshots),
+             'failures': len(errors), 'warnings': len(warnings),
+             'complete': not errors, 'api_requests': client.calls if type(getattr(client, 'calls', None)) is int else None}
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,
               'failures': errors, 'warnings': warnings}
     return report, state, snapshots
 
 
-def persist(vault, report, state, snapshots, profiles, memory=None, leads=None):
-    files = {'data/catalog.json': report, 'data/harvest-state.json': compact_state(state)}
+def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
+            previous=None, metrics=None, archive=False):
+    if archive:
+        report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
+    files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
+    if archive:
+        files['data/collection-metrics.json'] = collection_metrics(metrics, report['stats'], len(state))
     routes = route(snapshots, profiles)
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
     ideas = opportunities(profiles, snapshots, routes, memory=memory, leads=leads)
     files['data/research-opportunities.json'] = ideas
     files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
+    if archive:
+        now = dt.datetime.now(dt.timezone.utc)
+        run_id = os.getenv('GITHUB_RUN_ID', now.strftime('%H%M%S%f'))
+        attempt = os.getenv('GITHUB_RUN_ATTEMPT', '1')
+        if not run_id.isdigit() or not attempt.isdigit():
+            raise ValueError('Invalid collection run identifier')
+        files['data/runs/' + now.strftime('%Y-%m-%d/') + run_id + '-' + attempt + '.json'] = {
+            'observed_at': now.isoformat(), 'stats': report['stats'],
+            'sources': [{'source': snap['source'], 'commit': snap['commit'],
+                         'archive_path': snap['archive_path']} for snap in snapshots],
+            'failures': report.get('failures', []), 'warnings': report.get('warnings', []),
+            'brief': files['data/research-brief.json']}
+
     for profile_id, records in routes.items():
         files['data/profiles/' + profile_id + '/candidates.json'] = records
     return vault.save(files)
@@ -226,8 +289,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--catalog', default='catalog.json')
     parser.add_argument('--out', required=True)
-    parser.add_argument('--max-repos', type=int, default=40, choices=range(1, 61))
-    parser.add_argument('--pack-limit', type=int, default=8, choices=range(0, 13))
+    parser.add_argument('--max-repos', type=int, default=120, choices=range(1, 121))
+    parser.add_argument('--pack-limit', type=int, default=24, choices=range(0, 25))
+    parser.add_argument('--api-budget', type=int, default=800, choices=range(1, 801))
+    parser.add_argument('--search-size', type=int, default=20, choices=range(1, 31))
     parser.add_argument('--require-storage', action='store_true')
     args = parser.parse_args()
     stage = 'configuration'
@@ -248,16 +313,20 @@ def main():
         memory = vault.read('data/research-decisions.json', []) if vault else []
         validate_inputs(leads, memory)
         stage = 'public_discovery'
-        client = BudgetGitHub(os.getenv('GH_TOKEN', ''))
+        client = BudgetGitHub(os.getenv('GH_TOKEN', ''), limit=args.api_budget)
+        client.fit_available_quota()
+        search_page = dt.datetime.now(dt.timezone.utc).hour % 5 + 1
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
-                                          routing_profiles=profiles, leads=leads)
+                                          routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
         storage = 'not_configured'
         if vault:
             stage = 'private_storage_write'
-            persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads)
+            metrics = vault.read('data/collection-metrics.json', {})
+            persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
+                    previous=previous, metrics=metrics, archive=True)
             storage = 'saved_privately'
         # The only normal public log output: aggregate counts, never private identities.
         summary = {**report['stats'], 'storage': storage}
@@ -286,4 +355,5 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
 

@@ -90,7 +90,8 @@ def validate_inputs(leads, memory):
 
 
 def exploration_queries(now=None):
-    day = (now or dt.datetime.now(dt.timezone.utc)).date().toordinal()
+    instant = now or dt.datetime.now(dt.timezone.utc)
+    day = instant.date().toordinal() + instant.hour
     keys = list(MECHANISMS)
     # Rotate two mechanisms daily, with no popularity floor or private query.
     return [(key, MECHANISMS[key]['query']) for key in (keys[day % len(keys)], keys[(day + 1) % len(keys)])]
@@ -121,7 +122,8 @@ def mechanism_matches(snapshot):
 
 
 def context_plan(ranked, snapshots, maximum):
-    normal = sorted(ranked, key=lambda n: (*(-v for v in ranked[n]), n))
+    cached = {s['source'] for s in snapshots if s.get('context_pack', {}).get('commit') == s['commit']}
+    normal = sorted(ranked, key=lambda n: (n in cached, *(-v for v in ranked[n]), n))
     alternatives = []
     for s in snapshots:
         checks = s['ci_evidence']
@@ -130,7 +132,7 @@ def context_plan(ranked, snapshots, maximum):
             alternatives.append(s['source'])
     reserve = min(2, maximum // 3)
     first = normal[:maximum-reserve]
-    extra = [n for n in sorted(alternatives) if n not in first][:reserve]
+    extra = [n for n in sorted(alternatives, key=lambda n: (n in cached, n)) if n not in first][:reserve]
     return list(dict.fromkeys([*first, *extra, *normal]))[:maximum]
 
 
@@ -164,6 +166,8 @@ def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None
                 blockers = list(current['reasons']) if current else ['cross_domain_transfer_unverified']
                 if not checks.get('success') or checks.get('failed') or checks.get('pending') or checks.get('limited'):
                     blockers.append('ci_evidence_incomplete')
+                if not snap.get('tree_evidence_complete', True):
+                    blockers.append('incomplete_tree_evidence')
                 if not evidence:
                     blockers.append('implementation_excerpt_missing')
                 rules = profile.get('source_rules', {})
@@ -211,7 +215,10 @@ def select_diverse(pool, distinct_projects=True):
     shorter ones; combinations preserve that ranking for equal coverage.
     """
     needs_exploration = any(c['track'] == 'exploration' for _, c in pool)
-    for size in range(min(3, len(pool)), 0, -1):
+    maximum = min(3, len({c['source'].lower() for _, c in pool}),
+                  len({c['mechanism'] for _, c in pool}),
+                  len({p for p, _ in pool}) if distinct_projects else 3)
+    for size in range(maximum, 0, -1):
         for group in combinations(pool, size):
             if needs_exploration and not any(c['track'] == 'exploration' for _, c in group):
                 continue

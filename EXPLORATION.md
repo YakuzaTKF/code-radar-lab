@@ -4,9 +4,9 @@ The collector produces research suggestions, never product changes. It combines 
 
 ## Discovery
 
-Set `exploration.enabled` to true in the public catalog. Two generic mechanism queries rotate daily: durable state, bounded work, quality feedback, observable events, explicit contracts and safe interaction. These queries have no star threshold and contain no private project text. Existing focused queries remain available.
+Set `exploration.enabled` to true in the public catalog. Two generic mechanism queries rotate hourly: durable state, bounded work, quality feedback, observable events, explicit contracts and safe interaction. These queries have no star threshold and contain no private project text. Existing focused queries remain available.
 
-Within the existing repository budget, one quarter of slots is reserved for exploratory sources when available. Previously unseen or older observations go first. Up to two of the existing eight context slots can serve mechanism research. Unused slots return to focused research. The existing API, file, storage and execution limits still apply.
+Within the existing repository budget, one quarter of slots is reserved for exploratory sources when available. Previously unseen or older observations go first. Up to two of the context slots can serve mechanism research. Unused slots return to focused research. The existing API, file, storage and execution limits still apply.
 
 Private domains continue to filter focused routing. A mechanism from another domain can separately survive as an exploratory question when at least two terms connect it to a project pillar and regular implementation paths support the mechanism. This is an analogy to investigate, not evidence of compatibility or benefit.
 
