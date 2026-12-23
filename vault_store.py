@@ -50,8 +50,17 @@ class Vault:
             if error.status == 404:
                 return default
             raise
-        if result.get('encoding') != 'base64' or result.get('size', 0) > 5_000_000:
+        if result.get('size', 0) > 5_000_000:
             raise SourceError('Storage input exceeds format limits')
+        # GitHub omits inline contents above 1 MB. Read that exact blob rather
+        # than treating an otherwise valid incremental snapshot as malformed.
+        if result.get('encoding') != 'base64':
+            sha = result.get('sha', '')
+            if not re.fullmatch(r'[0-9a-f]{40}', sha):
+                raise SourceError('Storage input exceeds format limits')
+            result = self.call('GET', self.prefix + '/git/blobs/' + sha)
+            if result.get('encoding') != 'base64' or result.get('size', 0) > 5_000_000:
+                raise SourceError('Storage input exceeds format limits')
         try:
             return json.loads(base64.b64decode(result['content']))
         except (ValueError, KeyError):
@@ -73,7 +82,7 @@ class Vault:
         total = 0
         for path, value in sorted(files.items()):
             self._data_path(path)
-            content = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n'
+            content = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
             total += len(content.encode())
             elements.append({'path': path, 'mode': '100644', 'type': 'blob', 'content': content})
         if total > 5_000_000:

@@ -163,6 +163,17 @@ class VaultTests(unittest.TestCase):
             self.assertEqual(vault.save({'data/catalog.json': {'safe': True}}), 1)
             self.assertEqual(calls.call_args_list[3].args[2]['parents'], ['head'])
             self.assertIs(calls.call_args_list[4].args[2]['force'], False)
+    def test_large_state_reads_the_exact_blob(self):
+        import base64
+        vault = self.make()
+        sha = 'b'*40
+        content = base64.b64encode(b'{"source":{"commit":"example"}}').decode()
+        replies = [{'size': 1_500_000, 'encoding': 'none', 'sha': sha},
+                   {'size': 32, 'encoding': 'base64', 'content': content}]
+        with patch.object(vault, 'call', side_effect=replies) as calls:
+            self.assertEqual(vault.read('data/harvest-state.json')['source']['commit'], 'example')
+            self.assertEqual(calls.call_args_list[1].args[1], vault.prefix + '/git/blobs/' + sha)
+
     def test_state_conflict_is_not_retried_or_overwritten(self):
         vault = self.make()
         responses = [{'object': {'sha': 'head'}}, {'tree': {'sha': 'base'}}, {'sha': 'newtree'}, {'sha': 'newcommit'}, StorageHTTP(422)]

@@ -12,7 +12,7 @@ import urllib.parse
 
 from radar import GitHub, SourceError, assess, validate
 from context_pack import pack, PACK_VERSION
-from vault_store import Vault
+from vault_store import Vault, StorageHTTP
 
 
 class BudgetGitHub(GitHub):
@@ -180,17 +180,21 @@ def main():
     parser.add_argument('--pack-limit', type=int, default=8, choices=range(0, 13))
     parser.add_argument('--require-storage', action='store_true')
     args = parser.parse_args()
+    stage = 'configuration'
     try:
         config = json.loads(Path(args.catalog).read_text())
         validate(config)
         repo, token = os.getenv('VAULT_REPOSITORY', ''), os.getenv('VAULT_TOKEN', '')
         if bool(repo) != bool(token):
             raise SourceError('Both private storage secrets must be configured')
+        stage = 'private_storage_setup'
         vault = Vault(repo, token) if repo else None
+        stage = 'private_storage_read'
         previous = vault.read('data/harvest-state.json', {}) if vault else {}
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
         if vault:
             validate({'profiles': profiles})
+        stage = 'public_discovery'
         client = BudgetGitHub(os.getenv('GH_TOKEN', ''))
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit)
         folder = Path(args.out)
@@ -198,6 +202,7 @@ def main():
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
         storage = 'not_configured'
         if vault:
+            stage = 'private_storage_write'
             persist(vault, report, state, snapshots, profiles)
             storage = 'saved_privately'
         # The only normal public log output: aggregate counts, never private identities.
@@ -207,9 +212,21 @@ def main():
             Path(summary_path).write_text('Collector aggregate counts (no source content or private profiles):\n\n```json\n'
                                           + json.dumps(summary, indent=2) + '\n```\n')
         return int(not report['stats']['complete'] or (args.require_storage and not vault))
-    except (SourceError, ValueError, OSError, KeyError, TypeError):
-        # Fail closed; do not expose exception strings, request URLs or private data.
-        print('Collector stopped: source, configuration or private storage error. No public data artifact was created.', file=sys.stderr)
+    except (SourceError, ValueError, OSError, KeyError, TypeError) as error:
+        # Only allowlisted codes and stages are public. Never stringify private
+        # exceptions, HTTP bodies, request paths, filenames or credentials.
+        known = {
+            'Storage byte budget exceeded': 'storage_byte_budget',
+            'Storage file budget exceeded': 'storage_file_budget',
+            'Storage response exceeds limit': 'storage_response_limit',
+            'Storage input exceeds format limits': 'storage_input_format',
+            'Storage input is invalid': 'storage_input_invalid',
+            'Storage must be private': 'storage_visibility',
+            'Storage request failed': 'storage_network',
+            'Both private storage secrets must be configured': 'storage_secrets_incomplete'
+        }
+        code = ('storage_http_' + str(error.status)) if isinstance(error, StorageHTTP) else known.get(str(error), 'unclassified')
+        print(json.dumps({'stage': stage, 'error': code, 'storage': 'not_saved'}), file=sys.stderr)
         return 1
 
 
