@@ -15,6 +15,8 @@ from context_pack import pack, PACK_VERSION
 from vault_store import Vault, StorageHTTP
 from research import enrich, rank_key, agenda_summary
 from research_state import compact_state, read_entries
+from discovery import (MECHANISMS, exploration_queries, select_sources, context_plan,
+                       opportunities, brief, validate_inputs, stamp)
 
 
 class BudgetGitHub(GitHub):
@@ -95,8 +97,13 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None):
     profiles = validate(catalog)
+    leads = leads or []
+    validate_inputs(leads, [])
+    exploration = catalog.get('exploration', {}).get('enabled', False)
+    if type(exploration) is not bool:
+        raise ValueError('Invalid exploration configuration')
     private_profiles = validate({'profiles': routing_profiles}) if routing_profiles else []
     previous = previous or {}
     associations, errors, warnings = {}, [], []
@@ -123,10 +130,30 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                     associations.setdefault(repo['full_name'], set()).add(profile['id'])
             except SourceError as error:
                 errors.append({'channel': profile['id'], 'error': str(error)})
-    # Explicit sources first. Remaining results rotate by last observed timestamp.
+    for lead in leads:
+        age = (dt.datetime.now(dt.timezone.utc) - stamp(lead['observed_at'])).total_seconds()
+        if 0 <= age <= 30 * 86400:
+            name = lead['source_repo']
+            associations.setdefault(name, set()).add('__exploration')
+    exploratory = {n for n, groups in associations.items() if '__exploration' in groups}
+    if exploration:
+        for mechanism, query in exploration_queries():
+            try:
+                response = client.get('/search/repositories', {'q': query + ' is:public archived:false',
+                                      'per_page': 5, 'sort': 'updated'})
+                if response.get('incomplete_results'):
+                    errors.append({'channel': 'exploration', 'error': 'incomplete_search'})
+                for repo in response.get('items', []):
+                    name = repo['full_name']
+                    associations.setdefault(name, set()).add('__exploration')
+                    exploratory.add(name)
+            except SourceError as error:
+                errors.append({'channel': 'exploration', 'error': str(error)})
+    # Explicit sources first, with a reserved share for unfamiliar mechanisms.
+
     discovered = sorted(set(associations) - set(seeds),
                         key=lambda n: (previous.get(n, {}).get('observed_at', ''), n))
-    names = (seeds + discovered)[:max_repos]
+    names = select_sources(seeds, discovered, exploratory, previous, max_repos) if exploration or exploratory else (seeds + discovered)[:max_repos]
     state = {n: v for n, v in previous.items() if n in associations}
     snapshots, reused_count, changed_count = [], 0, 0
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -154,12 +181,14 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
                 ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
     packs = {}
-    for name in sorted(ranked, key=lambda n: (*(-v for v in ranked[n]), n))[:pack_limit]:
+    for name in context_plan(ranked, snapshots, pack_limit):
         snap = by_name[name]
         existing = previous.get(name, {}).get('context_pack')
         keywords = sorted({k for p in [*profiles, *private_profiles]
                            if p['id'] in associations[name]
                            for k in [*p['keywords'], *(k for pillar in p.get('pillars', []) for k in pillar['keywords'])]})
+        if '__exploration' in associations[name]:
+            keywords = sorted(set(keywords) | {k for spec in MECHANISMS.values() for k in spec['terms']})
         if (existing and existing.get('commit') == snap['commit']
                 and existing.get('format_version') == PACK_VERSION
                 and existing.get('selection_keywords') == keywords):
@@ -173,6 +202,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
             state[name]['context_pack'] = packs[name]
     stats = {'discovered': len(associations), 'analyzed': len(snapshots), 'changed_or_new': changed_count,
              'unchanged_tree_reused': reused_count, 'deferred_by_budget': max(0, len(associations)-len(names)),
+             'exploratory_analyzed': sum(s['source'] in exploratory for s in snapshots),
              'packs': len(packs), 'failures': len(errors), 'warnings': len(warnings),
              'complete': not errors, 'api_requests': getattr(client, 'calls', None)}
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,
@@ -180,10 +210,13 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     return report, state, snapshots
 
 
-def persist(vault, report, state, snapshots, profiles):
+def persist(vault, report, state, snapshots, profiles, memory=None, leads=None):
     files = {'data/catalog.json': report, 'data/harvest-state.json': compact_state(state)}
     routes = route(snapshots, profiles)
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
+    ideas = opportunities(profiles, snapshots, routes, memory=memory, leads=leads)
+    files['data/research-opportunities.json'] = ideas
+    files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
     for profile_id, records in routes.items():
         files['data/profiles/' + profile_id + '/candidates.json'] = records
     return vault.save(files)
@@ -211,17 +244,20 @@ def main():
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
         if vault:
             validate({'profiles': profiles})
+        leads = vault.read('data/research-leads.json', []) if vault else []
+        memory = vault.read('data/research-decisions.json', []) if vault else []
+        validate_inputs(leads, memory)
         stage = 'public_discovery'
         client = BudgetGitHub(os.getenv('GH_TOKEN', ''))
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
-                                          routing_profiles=profiles)
+                                          routing_profiles=profiles, leads=leads)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
         storage = 'not_configured'
         if vault:
             stage = 'private_storage_write'
-            persist(vault, report, state, snapshots, profiles)
+            persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads)
             storage = 'saved_privately'
         # The only normal public log output: aggregate counts, never private identities.
         summary = {**report['stats'], 'storage': storage}
