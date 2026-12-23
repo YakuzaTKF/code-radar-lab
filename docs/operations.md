@@ -1,5 +1,9 @@
 # Code Radar Lab
 
+> Versão 2: a [pesquisa da operação](operation-research.md) amplia assuntos e mecanismos,
+> distribui a coleta entre frentes e acrescenta pacotes direcionados de até oito
+> arquivos e 48 mil caracteres. O modo padrão de quatro arquivos continua disponível.
+
 Minerador de referências técnicas com **Python padrão e GitHub Actions**. Busca projetos públicos, verifica sinais de qualidade e monta contexto compacto de arquivos úteis. Código público; destinos, perfis reais, resultados e histórico de pesquisa ficam em um armazém privado separado.
 
 ## O que já faz

@@ -89,7 +89,7 @@ def bounded_cache(state, max_bytes=1_400_000):
         item = compact[name]
         if 'entries_zlib_base64' not in item and 'context_pack' not in item:
             continue
-        marker = {k: item[k] for k in ('source', 'commit', 'observed_at', 'archive_path') if k in item}
+        marker = {k: item[k] for k in ('source', 'commit', 'observed_at', 'archive_path', 'routed_profiles') if k in item}
         compact[name] = marker
         total -= sizes[name] - len(json.dumps(marker, ensure_ascii=False).encode())
     # The discovery working set is bounded independently of permanent archives.
