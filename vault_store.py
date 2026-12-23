@@ -41,11 +41,14 @@ class Vault:
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
             raise SourceError('Storage request failed') from None
 
-    def read(self, path, default=None):
+    def revision(self):
+        return self.call('GET', self.prefix + '/git/ref/heads/' + self.branch)['object']['sha']
+
+    def read(self, path, default=None, ref=None):
         from urllib.parse import quote
         self._data_path(path, readable=True)
         try:
-            result = self.call('GET', self.prefix + '/contents/' + path + '?ref=' + quote(self.branch, safe=''))
+            result = self.call('GET', self.prefix + '/contents/' + path + '?ref=' + quote(ref or self.branch, safe=''))
         except StorageHTTP as error:
             if error.status == 404:
                 return default
@@ -75,7 +78,7 @@ class Vault:
         if not path.startswith('data/') or not path.endswith('.json'):
             raise SourceError('Storage write path rejected')
 
-    def save(self, files):
+    def save(self, files, expected_head=None):
         if not files or len(files) > 35:
             raise SourceError('Storage file budget exceeded')
         elements = []
@@ -89,12 +92,15 @@ class Vault:
             raise SourceError('Storage byte budget exceeded')
         # Build a child of the observed head. A concurrent writer causes a rejected
         # non-fast-forward ref update, rather than overwriting their changes.
-        head = self.call('GET', self.prefix + '/git/ref/heads/' + self.branch)['object']['sha']
+        head = self.revision()
+        if expected_head is not None and head != expected_head:
+            raise SourceError('Storage revision conflict')
         base = self.call('GET', self.prefix + '/git/commits/' + head)['tree']['sha']
         tree = self.call('POST', self.prefix + '/git/trees', {'base_tree': base, 'tree': elements})['sha']
         commit = self.call('POST', self.prefix + '/git/commits', {
             'message': 'chore: update private research catalog', 'tree': tree, 'parents': [head]})['sha']
         self.call('PATCH', self.prefix + '/git/refs/heads/' + self.branch, {'sha': commit, 'force': False})
+        self.last_saved_revision = commit
         return len(files)
 
 
@@ -102,3 +108,4 @@ class StorageHTTP(SourceError):
     def __init__(self, status):
         self.status = status
         super().__init__(f'Private storage HTTP {status}')
+

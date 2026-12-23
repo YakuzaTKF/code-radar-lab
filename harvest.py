@@ -147,7 +147,7 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None):
     profiles = validate(catalog)
     leads = leads or []
     validate_inputs(leads, [])
@@ -215,7 +215,9 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
 
     discovered = sorted(set(associations) - set(seeds),
                         key=lambda n: (previous.get(n, {}).get('observed_at', ''), n))
-    names = select_sources(seeds, discovered, exploratory, previous, max_repos) if exploration or exploratory else (seeds + discovered)[:max_repos]
+    from learning import adaptive_order
+    ordered = adaptive_order(seeds + discovered, previous, associations, knowledge or {})
+    names = select_sources([], ordered, exploratory, previous, max_repos) if exploration or exploratory else ordered[:max_repos]
     state = dict(previous)
     for name in associations:
         state.setdefault(name, {'source': name, 'discovered_at': now.isoformat(), 'observed_at': ''})
@@ -315,7 +317,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
 
 
 def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
-            previous=None, metrics=None, archive=False):
+            previous=None, metrics=None, archive=False, knowledge_context=None):
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
@@ -350,7 +352,16 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
         catalog['context_pack_references'] = {name: state[name]['archive_path']
                                               for name in report.get('context_packs', {})}
         files['data/catalog.json'] = catalog
-        return save_outputs(vault, files)
+        count = save_outputs(vault, files)
+        if knowledge_context is not None:
+            from knowledge_store import KnowledgeStore
+            from learning import build_knowledge
+            old_graph, expected_active = knowledge_context
+            candidate = build_knowledge(old_graph, profiles, ideas, snapshots, memory or [])
+            identity = KnowledgeStore(vault).publish(candidate, expected_active)
+            report['stats']['knowledge_generation_saved'] = True
+            report['stats']['knowledge_hypotheses'] = candidate['coverage']['hypotheses']
+        return count
     return vault.save(files)
 
 
@@ -365,6 +376,14 @@ def main():
     parser.add_argument('--require-storage', action='store_true')
     args = parser.parse_args()
     stage = 'configuration'
+    vault = None
+    recovered = False
+    def heartbeat(status):
+        if vault:
+            vault.save({'data/collector-heartbeat.json': {'schema_version': 1, 'status': status,
+                'observed_at': dt.datetime.now(dt.timezone.utc).isoformat(),
+                'run_id': os.getenv('GITHUB_RUN_ID', ''), 'stage': stage,
+                'recovery_performed': recovered}})
     try:
         config = json.loads(Path(args.catalog).read_text())
         validate(config)
@@ -373,6 +392,7 @@ def main():
             raise SourceError('Both private storage secrets must be configured')
         stage = 'private_storage_setup'
         vault = Vault(repo, token) if repo else None
+        heartbeat('running')
         stage = 'private_storage_read'
         previous = vault.read('data/harvest-state.json', {}) if vault else {}
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
@@ -381,16 +401,29 @@ def main():
         leads = vault.read('data/research-leads.json', []) if vault else []
         memory = vault.read('data/research-decisions.json', []) if vault else []
         validate_inputs(leads, memory)
+        knowledge_context = None
+        graph = {}
+        if vault:
+            from knowledge_store import KnowledgeStore
+            store = KnowledgeStore(vault)
+            graph, pointer, _, degraded = store.load()
+            if degraded:
+                store.restore(expected_active=pointer['active'])
+                recovered = True
+                graph, pointer, _, degraded = store.load()
+            knowledge_context = (graph, pointer['active'] if pointer else None)
         stage = 'public_discovery'
         client = BudgetGitHub(os.getenv('GH_TOKEN', ''), limit=args.api_budget)
         client.fit_available_quota()
         if client.limit - client.core_calls < 4:
+            heartbeat('waiting_for_quota')
             print(json.dumps({'status': 'waiting_for_quota', 'storage': 'unchanged',
                               'core_quota_remaining': client.limit-client.core_calls}))
             return int(args.require_storage and not vault)
         search_page = dt.datetime.now(dt.timezone.utc).hour % 5 + 1
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
-                                          routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page)
+                                          routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page,
+                                          knowledge=graph)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
@@ -399,8 +432,9 @@ def main():
             stage = 'private_storage_write'
             metrics = vault.read('data/collection-metrics.json', {})
             persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
-                    previous=previous, metrics=metrics, archive=True)
+                    previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context)
             storage = 'saved_privately'
+            heartbeat('saved' if report['stats']['complete'] else 'failed')
         # The only normal public log output: aggregate counts, never private identities.
         summary = {**report['stats'], 'storage': storage}
         print(json.dumps(summary, sort_keys=True))
@@ -422,6 +456,10 @@ def main():
             'Both private storage secrets must be configured': 'storage_secrets_incomplete'
         }
         code = ('storage_http_' + str(error.status)) if isinstance(error, StorageHTTP) else known.get(str(error), 'unclassified')
+        try:
+            heartbeat('failed')
+        except (SourceError, ValueError, OSError, KeyError, TypeError):
+            pass
         print(json.dumps({'stage': stage, 'error': code, 'storage': 'not_saved'}), file=sys.stderr)
         return 1
 

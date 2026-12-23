@@ -77,3 +77,66 @@ Quando a cota acaba, o trabalho restante é adiado explicitamente, sem tentar fu
 Árvores grandes ou truncadas recebem leitura por subárvores, limitada a 24 chamadas extras e 16 mil entradas por fonte. Essa amostra é marcada como parcial e exige revisão; não vira aprovação automática. Repositórios confirmados como vazios por metadados e erro 409 ficam sete dias em espera. Outros conflitos continuam sendo erros.
 
 As evidências comprimidas ficam por fonte e commit em `data/sources/`. O catálogo privado usa formato 3 e `context_pack_references` para apontar a essas evidências, evitando duplicar os textos. O cache de trabalho preserva até 1,4 MB de árvores/contextos e uma fila limitada de referências recentes; a limpeza do cache não apaga os arquivos históricos. `data/runs/<dia>/<execução>-<tentativa>.json` guarda a fila descoberta, as fontes analisadas, referências aos arquivos, sugestões e limitações de cada rodada. `data/collection-metrics.json` soma os últimos 90 dias de observações. Saídas maiores usam lotes de armazenamento dentro dos limites, e o estado da rodada é atualizado por último.
+
+## Conhecimento versionado, saúde e recuperação
+
+O coletor agora constrói um grafo privado de projetos, pilares, problemas, mecanismos,
+hipóteses e evidências. A fila favorece fontes inéditas, cobertura baixa e decisões
+explícitas de estudo, preservando a reserva de exploração. Rejeições continuam
+restritas ao mecanismo e commit observados, com validade; a coleta não transforma
+uma hipótese em adoção aprovada.
+
+Cada atualização da memória cria um snapshot em
+`data/knowledge/snapshots/<sha256>.json`. O snapshot contém o grafo, as decisões,
+protocolos de experimento e a revisão exata do armazém que ancora suas evidências.
+O coletor persiste o estado anterior antes da primeira atualização, verifica o novo
+snapshot após gravá-lo e só então troca `data/knowledge/current.json` atomicamente,
+com comparação de revisão e sem forçar histórico. Uma interrupção mantém o ponteiro
+anterior. Artefatos de coleta em vários lotes podem existir antes da promoção;
+leitores da memória devem resolver a geração ativa e sua `vault_revision`.
+
+Esses snapshots são **append-only por política do aplicativo e verificáveis por
+hash**, com histórico Git. Não são armazenamento WORM: um administrador com acesso
+ao repositório ainda pode alterar ou apagar o histórico. Não há backup em outro
+provedor nem promessa de recuperação se o próprio repositório inteiro desaparecer.
+Não se alteram credenciais ou permissões para implementar esta política.
+
+Validação estrutural não significa qualidade semântica. `approved` só muda por uma
+revisão explícita. Uma geração estruturalmente corrompida usa a aprovada ou a anterior
+válida e exige restauração antes de aprender novamente. Poluição semântica que
+preserve o esquema exige identificação e reversão explícitas; não é detectável só
+por hash. Sem checkpoint recuperável, o sistema falha de modo fechado.
+
+Com as credenciais já configuradas, as operações são:
+
+```sh
+python3 -B research_admin.py status
+python3 -B research_admin.py drill
+python3 -B research_admin.py restore --expected-active ID_ATUAL
+python3 -B research_admin.py restore --snapshot ID_DESTINO --expected-active ID_ATUAL
+python3 -B research_admin.py approve --snapshot ID_REVISADO --expected-active ID_ATUAL
+```
+
+A restauração troca somente a geração ativa; não reseta a branch nem apaga coletas.
+O tempo depende da API; nenhum RTO de segundos é garantido sem medição em produção.
+`KnowledgeStore.read_evidence()` lê a evidência na revisão Git preservada, mesmo que
+um arquivo de mesmo caminho tenha mudado depois.
+
+O workflow `Research health and recovery watchdog` tem agenda independente a cada
+15 minutos. Ele detecta ausência de heartbeat por 90 minutos, execução presa por
+30 minutos, falha recente, acervo sem gravação por três horas (exceto espera de cota),
+queda de rendimento e problemas de integridade. Revalida a leitura de um checkpoint
+em memória sem mover o ponteiro. Grava detalhes privados em `data/monitor-status.json`
+e termina com erro se houver alertas; os logs públicos têm apenas contagens. As
+notificações de workflow dependem das preferências de Actions da conta; não foi
+configurado envio externo de e-mail/Slack. Se o próprio GitHub não disparar os dois
+agendamentos, este watchdog também pode atrasar: não é um monitor externo independente.
+
+As sugestões recebem revisão crítica determinística, alternativas quando observadas
+e protocolos de experimento. Isso não é revisão semântica por um modelo. O avaliador
+`research_lab.py` executa apenas funções próprias, em processo separado com limites
+de tempo/memória, recebendo JSON: verifica perda/duplicação, trabalho limitado e
+contratos de entrada. Nunca executa código minerado e não comprova benefício por
+passar em fixtures sintéticas. Experimentos com implementações reais ficam preparados
+para revisão de fonte, licença, isolamento e comparação com baseline. Não são
+executados automaticamente pelo coletor.
