@@ -44,6 +44,7 @@ Não execute consultas privadas em CI público. A saída contém evidência priv
   de outro pilar. Fontes futuras, com mais de trinta dias ou política antiga ficam fora.
 - Fontes observadas novamente substituem a avaliação anterior daquela fonte; referências
   ausentes da rodada podem permanecer por até trinta dias. Arquivos brutos são preservados.
+  Gerar um índice não renova a data de observação da fonte.
 
 ## Retorno dos agentes
 

@@ -70,6 +70,13 @@ class LibraryTests(unittest.TestCase):
         retained=build_index(p,{'ideas':[]},[],old,now=NOW)
         self.assertEqual(len(retained['cards']),1)
 
+    def test_reindexing_does_not_refresh_old_source_observation(self):
+        p,c,s=fixture();s['observed_at']=(NOW-dt.timedelta(days=2)).isoformat()
+        built=build_index(p,{'ideas':[c]},[s],now=NOW)
+        self.assertEqual(built['cards'][0]['observed_at'],s['observed_at'])
+        s['observed_at']=(NOW-dt.timedelta(days=31)).isoformat()
+        self.assertFalse(build_index(p,{'ideas':[c]},[s],now=NOW)['cards'])
+
     def test_quarantine_wrong_commit_license_and_instruction_are_not_indexed(self):
         for kind in ['quarantine','commit','license','instruction']:
             p,c,s=fixture()

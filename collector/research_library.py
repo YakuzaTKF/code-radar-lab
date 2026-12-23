@@ -81,6 +81,8 @@ def build_index(profile, ideas, snapshots, previous=None, now=None):
         snapshot=by_source.get(original['source'],{})
         pack=snapshot.get('context_pack',{})
         if snapshot.get('commit')!=original['commit'] or pack.get('commit')!=original['commit']:continue
+        observed=snapshot.get('observed_at',now.isoformat())
+        if not 0 <= (now-utc(observed)).total_seconds() <= 30*86400:continue
         evidence=[]
         for f in pack.get('files',[]):
             if (f.get('source_url') not in original['source_paths']
@@ -108,7 +110,7 @@ def build_index(profile, ideas, snapshots, previous=None, now=None):
             'title':original['idea'],'need':original['why_this_project'],'acceptance':original['acceptance'],
             'experiment':original['experiment'],'limitations':sorted(set(original.get('blockers',[])) |
                 {'consumer_comparison_required','benefit_unmeasured','excerpt_not_complete_source'}),
-            'status':'screened_hypothesis','policy':POLICY,'observed_at':now.isoformat(),
+            'status':'screened_hypothesis','policy':POLICY,'observed_at':observed,
             'archive_path':snapshot.get('archive_path'),'evidence':evidence,
             'license':(snapshot.get('metadata',{}).get('license') or {}).get('spdx_id','NOASSERTION'),
             'benefit_verified':False,'integration_approved':False})
