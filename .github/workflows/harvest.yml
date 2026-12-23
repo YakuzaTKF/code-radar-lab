@@ -1,13 +1,13 @@
 name: Discover and package public sources
 on:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       require_storage:
         description: Fail if private storage is not configured
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
   checks: read
@@ -35,7 +35,8 @@ jobs:
         run: |
           storage_args=()
           if [ "$REQUIRE_STORAGE" = true ]; then storage_args+=(--require-storage); fi
-          python3 -B harvest.py --catalog catalog.json --out .radar-output --max-repos 40 --pack-limit 8 "${storage_args[@]}"
+          python3 -B harvest.py --catalog catalog.json --out .radar-output --max-repos 120 --pack-limit 24 --api-budget 800 --search-size 20 "${storage_args[@]}"
       - name: Remove transient results
         if: always()
         run: python3 -c 'import shutil; shutil.rmtree(".radar-output", ignore_errors=True)'
+
