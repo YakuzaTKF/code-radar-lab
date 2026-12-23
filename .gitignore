@@ -6,3 +6,5 @@ config/private*.json
 data/
 output/
 bundles/
+
+.semantic-model/

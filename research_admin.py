@@ -37,11 +37,7 @@ def main():
         # Read-only drill restores into memory, never moves the live pointer.
         if not pointer:
             parser.error('no snapshot to rehearse')
-        snapshot = store.snapshot(args.snapshot or pointer.get('approved') or pointer['active'])
-        from knowledge_store import digest
-        assert digest(snapshot['state']) == digest(state) or args.snapshot or pointer.get('approved')
-        print(json.dumps({'restore_drill': 'passed', 'live_pointer_changed': False,
-                          'semantic_quality_verified': False}))
+        print(json.dumps(store.drill(args.snapshot or pointer.get('approved') or pointer['active'])))
 
 
 if __name__ == '__main__':

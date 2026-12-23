@@ -1,5 +1,6 @@
 """Evidence-linked hypotheses, explicit decisions and bounded adaptive scheduling."""
 import datetime as dt
+import copy
 import hashlib
 
 from discovery import MECHANISMS, stamp, validate_inputs
@@ -40,6 +41,7 @@ def build_knowledge(previous, profiles, ideas, snapshots, decisions, now=None):
                 profile=profile['id'], card_id=card['id'], source=card['source'], commit=card['commit'],
                 mechanism=card['mechanism'], idea=card['idea'], blockers=card['blockers'],
                 decision=card['decision'], benefit_verified=False, integration_approved=False,
+                semantic_review=card.get('semantic_review', {'status':'quarantined','reasons':['semantic_review_missing']}),
                 critical_review=critical_review(card, list(cards.values())))
             edge(hypothesis, 'targets', project)
             edge(hypothesis, 'uses', mechanism)
@@ -57,13 +59,14 @@ def build_knowledge(previous, profiles, ideas, snapshots, decisions, now=None):
         if len(nodes) >= 8000:
             break
         if old['id'] not in nodes:
-            nodes[old['id']] = old
+            nodes[old['id']] = copy.deepcopy(old)
     for old in previous.get('edges', []):
         triple = (old['from'], old['relation'], old['to'])
         if triple[0] in nodes and triple[2] in nodes:
             edges.add(triple)
     for item in nodes.values():
         if item['kind'] == 'hypothesis':
+            item.setdefault('semantic_review', {'status':'quarantined','reasons':['legacy_hypothesis_requires_review']})
             decision = next((d for d in decisions if d['profile'] == item['profile']
                 and d['source_repo'].lower() == item['source'].lower()
                 and d['mechanism'] == item['mechanism'] and d['commit'] == item['commit']

@@ -61,11 +61,18 @@ def main():
             # Rehearse reading and validating recovery data without modifying it.
             if pointer and not degraded:
                 store.snapshot(pointer.get('approved') or pointer.get('previous') or pointer['active'], head)
+                store.drill(pointer['active'])
                 knowledge_ok = True
         except (SourceError, ValueError, TypeError, KeyError):
             pass
         result = assess_health(vault.read('data/collector-heartbeat.json', {}),
             vault.read('data/collection-metrics.json', {}), knowledge_ok, runs)
+        semantic = vault.read('data/semantic-review.json', {})
+        if semantic.get('status') != 'available':
+            result['alerts'].append('semantic_filter_unavailable')
+            result['status'] = 'alert'
+        result['semantic_accepted'] = semantic.get('accepted', 0)
+        result['semantic_quarantined'] = len(semantic.get('quarantined', []))
         if knowledge_ok and pointer.get('learning_paused'):
             result['alerts'].append('knowledge_learning_paused_after_recovery')
             result['status'] = 'alert'

@@ -139,6 +139,8 @@ def collection_metrics(previous, stats, source_count, now=None):
     for key, value in {'runs': 1, 'analyzed': stats['analyzed'],
                        'changed_or_new': stats['changed_or_new'], 'packs': stats['packs'],
                        'new_context_packs': stats.get('new_context_packs', 0),
+                       'semantic_accepted': stats.get('semantic_accepted', 0),
+                       'semantic_quarantined': stats.get('semantic_quarantined', 0),
                        'failures': stats['failures'], 'api_requests': stats.get('api_requests') or 0}.items():
         today[key] = today.get(key, 0) + value
     days[day] = today

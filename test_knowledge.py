@@ -243,8 +243,11 @@ class KnowledgeTests(unittest.TestCase):
         api = FakeAPI()
         report, state, snapshots = h.harvest(api, {'profiles':[profile]}, pack_limit=1)
         vault = MemoryVault()
-        h.persist(vault, report, state, snapshots, [profile], memory=[], archive=True,
-                  knowledge_context=(empty_state(), None))
+        def screened(ideas, *args):
+            return ideas, {'status':'available','accepted':0,'quarantined':[]}
+        with patch('semantic_filter.filter_or_quarantine', side_effect=screened):
+            h.persist(vault, report, state, snapshots, [profile], memory=[], archive=True,
+                      knowledge_context=(empty_state(), None))
         graph, pointer, _, degraded = KnowledgeStore(vault).load()
         self.assertFalse(degraded)
         self.assertIsNotNone(pointer)
