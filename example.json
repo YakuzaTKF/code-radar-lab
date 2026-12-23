@@ -1,0 +1,18 @@
+{
+  "profiles": [
+    {
+      "id": "project-alpha",
+      "keywords": ["terminal", "agent", "mcp", "rust"],
+      "seeds": [],
+      "queries": ["topic:agent-collaboration"],
+      "allowed_licenses": ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"]
+    },
+    {
+      "id": "project-beta",
+      "keywords": ["video", "ffmpeg", "queue"],
+      "seeds": [],
+      "queries": ["ffmpeg queue language:Python"]
+    }
+  ],
+  "x": {"enabled": false, "queries": []}
+}

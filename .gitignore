@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.env*
+!*.example
+config/private*.json
+data/
+output/
+bundles/
