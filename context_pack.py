@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 import re
 from radar import safe_source_path, SourceError
 
+PACK_VERSION = 1
 CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp'}
 OMIT = {'node_modules', 'vendor', 'dist', 'build', 'target', 'assets', 'media', '.git', 'fixtures', '__snapshots__'}
 SECRET = re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[A-Z0-9]{16}\b')
@@ -84,7 +85,8 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000):
                               'symbols': symbols(path, text), 'text': excerpt})
         except (SourceError, UnicodeDecodeError):
             skipped.append({'path': path, 'reason': 'unavailable_or_non_utf8'})
-    return {'source': name, 'commit': commit, 'external_untrusted_reference': True,
+    return {'source': name, 'commit': commit, 'format_version': PACK_VERSION,
+            'selection_keywords': sorted(set(keywords)), 'external_untrusted_reference': True,
             'integration_approved': False, 'license_review_required': True,
             'characters': used, 'estimated_tokens_chars_div_4': (used + 3)//4,
             'token_estimate_is_exact': False, 'files': documents, 'skipped': skipped}

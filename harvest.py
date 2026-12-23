@@ -11,7 +11,7 @@ import sys
 import urllib.parse
 
 from radar import GitHub, SourceError, assess, validate
-from context_pack import pack
+from context_pack import pack, PACK_VERSION
 from vault_store import Vault
 
 
@@ -144,10 +144,12 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8):
     for name in sorted(ranked, key=lambda n: (-ranked[n], n))[:pack_limit]:
         snap = by_name[name]
         existing = previous.get(name, {}).get('context_pack')
-        if existing and existing.get('commit') == snap['commit']:
+        keywords = sorted({k for p in profiles if p['id'] in associations[name] for k in p['keywords']})
+        if (existing and existing.get('commit') == snap['commit']
+                and existing.get('format_version') == PACK_VERSION
+                and existing.get('selection_keywords') == keywords):
             packs[name] = existing
         else:
-            keywords = sorted({k for p in profiles if p['id'] in associations[name] for k in p['keywords']})
             try:
                 packs[name] = pack(client, name, snap['commit'], snap['entries'], keywords)
             except SourceError:

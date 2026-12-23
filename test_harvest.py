@@ -91,6 +91,18 @@ class HarvestTests(unittest.TestCase):
         self.assertEqual(record['status'], 'review')
         self.assertIn('reported_ci_failure', record['reasons'])
         self.assertFalse(record['ci_evidence']['tests_executed_by_collector'])
+    def test_context_cache_invalidates_when_selection_changes(self):
+        api = FakeAPI()
+        catalog = {'profiles': [PROFILE]}
+        _, state, _ = h.harvest(api, catalog, pack_limit=1)
+        with patch.object(api, 'file', wraps=api.file) as fetch:
+            _, state, _ = h.harvest(api, catalog, state, pack_limit=1)
+            fetch.assert_not_called()
+        changed = {'profiles': [{**PROFILE, 'keywords': ['terminal', 'agent', 'changed']}]}
+        with patch.object(api, 'file', wraps=api.file) as fetch:
+            h.harvest(api, changed, state, pack_limit=1)
+            self.assertGreater(fetch.call_count, 0)
+
     def test_failed_source_retains_prior_state_without_claiming_freshness(self):
         api = FakeAPI()
         _, state, _ = h.harvest(api, {'profiles': [PROFILE]}, pack_limit=0)
