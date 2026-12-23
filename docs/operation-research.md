@@ -108,3 +108,17 @@ de módulos próprios; mensagens, variáveis, credenciais e caminhos privados n�
 publicados. O heartbeat e `data/failures/<run>.json` preservam esse diagnóstico quando
 o armazenamento está disponível. Um log histórico sem esses detalhes não permite
 reconstruir retroativamente uma causa específica com certeza.
+
+## Ciclo contínuo de evolução
+
+O monitor atualiza `data/research-evolution.json` uma vez por coleta gravada e saudável,
+com até 32 observações. Invocações repetidas do monitor não contam como novas coletas.
+Cada produto recebe seu próprio `research-evolution.json`, com lacunas por frente.
+Três rodadas consecutivas sem ideia triada pedem revisão da estratégia de evidência.
+O coletor consome esse estado para aumentar, de forma limitada, a prioridade dos
+contextos dessas frentes; urgência, qualidade, justiça e cota continuam precedendo
+esse ajuste. Uma rodada com ideia triada zera a sequência daquela frente apenas.
+
+O ciclo registra mudança de cobertura sem tratá-la como ganho causal. Não reescreve
+código nem reduz limiares, não executa referências e não promove ideias a produção.
+O estado é lido em uma revisão privada fixa e salvo com controle de concorrência.

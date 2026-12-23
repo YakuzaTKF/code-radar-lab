@@ -23,6 +23,7 @@ from discovery import (MECHANISMS, exploration_queries, select_sources, context_
 from coverage import fair_order, evidence_paths, coverage_summary, comparison_queue, partition_outputs
 from diagnostics import failure_record, validate_source
 from department import measurements
+from evolution import gap_weight
 
 
 class BudgetGitHub(GitHub):
@@ -152,7 +153,7 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None):
     profiles = validate(catalog)
     leads = leads or []
     validate_inputs(leads, [])
@@ -295,7 +296,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                     if item['status'] == 'candidate':
                         gap_ids = {p['id'] for p in (prior_coverage or {}).get(profile_id, {}).get('pillars', [])
                                    if not p.get('screened_ideas')}
-                        gap_count = sum(p['id'] in gap_ids for p in item.get('matched_pillars', []))
+                        gap_count = sum(1+gap_weight(evolution or {}, profile_id, p['id'])
+                                        for p in item.get('matched_pillars', []) if p['id'] in gap_ids)
                         value = (item.get('research_priority', 0), gap_count, len(item.get('matched_pillars', [])), item['score'])
                         ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0, 0)), value)
             wave_new = 0
@@ -459,6 +461,7 @@ def main():
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
         consumer_baselines = vault.read('data/research-consumer-baselines.json', {}) if vault else {}
         prior_coverage = vault.read('data/research-coverage.json', {}) if vault else {}
+        evolution = vault.read('data/research-evolution.json', {}) if vault else {}
         if vault:
             validate({'profiles': profiles})
         leads = vault.read('data/research-leads.json', []) if vault else []
@@ -489,7 +492,7 @@ def main():
         search_page = dt.datetime.now(dt.timezone.utc).hour % 5 + 1
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
                                           routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page,
-                                          knowledge=graph, prior_coverage=prior_coverage)
+                                          knowledge=graph, prior_coverage=prior_coverage, evolution=evolution)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
