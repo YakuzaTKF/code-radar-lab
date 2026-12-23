@@ -1,0 +1,81 @@
+"""Independent watchdog. Public output contains aggregate status codes only."""
+import datetime as dt
+import json
+import os
+import sys
+
+from discovery import stamp
+from knowledge_store import KnowledgeStore
+from radar import GitHub, SourceError, REPO
+from vault_store import Vault
+
+
+def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    alerts = []
+    def age(value):
+        try:
+            return (now-stamp(value)).total_seconds()
+        except (ValueError, AttributeError, TypeError):
+            return float('inf')
+    attempt_age = age((heartbeat or {}).get('observed_at'))
+    saved_age = age((metrics or {}).get('last_run'))
+    if attempt_age > 90*60 or attempt_age < -300:
+        alerts.append('collector_heartbeat_stale')
+    if heartbeat and heartbeat.get('status') == 'running' and attempt_age > 30*60:
+        alerts.append('collector_stuck_or_interrupted')
+    if heartbeat and heartbeat.get('status') == 'failed':
+        alerts.append('collector_reported_failure')
+    if heartbeat and heartbeat.get('recovery_performed'):
+        alerts.append('knowledge_recovered_requires_review')
+    if saved_age > 3*3600 and (heartbeat or {}).get('status') != 'waiting_for_quota':
+        alerts.append('private_acervo_stale')
+    if not knowledge_ok:
+        alerts.append('knowledge_integrity_or_recovery_failure')
+    completed = [r for r in runs if r.get('status') == 'completed' and r.get('conclusion') != 'cancelled']
+    if completed and completed[0].get('conclusion') != 'success':
+        alerts.append('latest_collection_failed')
+    days = sorted((metrics or {}).get('days', {}).items())
+    if len(days) >= 2:
+        today, yesterday = days[-1][1], days[-2][1]
+        if today.get('runs', 0) >= 8 and yesterday.get('new_context_packs', 0) and not today.get('new_context_packs', 0):
+            alerts.append('discovery_yield_dropped')
+    return {'schema_version': 1, 'observed_at': now.isoformat(), 'status': 'alert' if alerts else 'ok',
+        'alerts': sorted(set(alerts)), 'collector_attempt_age_seconds': max(0, attempt_age) if attempt_age != float('inf') else None,
+        'last_private_save_age_seconds': max(0, saved_age) if saved_age != float('inf') else None,
+        'semantic_quality_verified': False}
+
+
+def main():
+    try:
+        vault = Vault(os.environ['VAULT_REPOSITORY'], os.environ['VAULT_TOKEN'])
+        repo = os.environ['GITHUB_REPOSITORY']
+        if not REPO.fullmatch(repo):
+            raise SourceError('Invalid collector repository')
+        runs = GitHub(os.environ.get('GH_TOKEN', '')).get('/repos/' + repo + '/actions/workflows/harvest.yml/runs',
+                                                       {'per_page': 10}).get('workflow_runs', [])
+        knowledge_ok = False
+        store = KnowledgeStore(vault)
+        try:
+            state, pointer, head, degraded = store.load()
+            # Rehearse reading and validating recovery data without modifying it.
+            if pointer and not degraded:
+                store.snapshot(pointer.get('approved') or pointer.get('previous') or pointer['active'], head)
+                knowledge_ok = True
+        except (SourceError, ValueError, TypeError, KeyError):
+            pass
+        result = assess_health(vault.read('data/collector-heartbeat.json', {}),
+            vault.read('data/collection-metrics.json', {}), knowledge_ok, runs)
+        result['restore_drill'] = 'passed' if knowledge_ok else 'failed_or_uninitialized'
+        vault.save({'data/monitor-status.json': result})
+        # No private identities, source URLs, graph contents or exception messages.
+        print(json.dumps({'monitor_status': result['status'], 'alert_count': len(result['alerts']),
+                          'restore_drill': result['restore_drill']}))
+        return int(bool(result['alerts']))
+    except (SourceError, ValueError, KeyError, OSError, TypeError):
+        print(json.dumps({'monitor_status': 'failed', 'private_details_logged': False}), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
