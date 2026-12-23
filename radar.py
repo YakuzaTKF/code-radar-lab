@@ -23,12 +23,18 @@ class SourceError(Exception):
     pass
 
 
+class SourceHTTP(SourceError):
+    def __init__(self, host, status):
+        self.status = status
+        super().__init__(f'{host}: HTTP {status}')
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
-def request_json(host, path, token='', params=None):
+def request_json(host, path, token='', params=None, before_request=None):
     if host not in ('api.github.com', 'api.x.com') or not path.startswith('/'):
         raise ValueError('Unapproved API destination')
     url = 'https://' + host + path
@@ -41,6 +47,8 @@ def request_json(host, path, token='', params=None):
         headers['X-GitHub-Api-Version'] = '2022-11-28'
     opener = urllib.request.build_opener(NoRedirect)
     for attempt in range(3):
+        if before_request:
+            before_request(path)
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as response:
                 data = response.read(MAX_RESPONSE + 1)
@@ -54,7 +62,7 @@ def request_json(host, path, token='', params=None):
                     time.sleep(int(delay))
                     continue
             # Do not echo response bodies, queries or credentials to CI logs.
-            raise SourceError(f'{host}: HTTP {error.code}') from None
+            raise SourceHTTP(host, error.code) from None
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
             raise SourceError(f'{host}: network or invalid response') from None
     raise SourceError('Retry budget exhausted')
@@ -296,4 +304,5 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
 
