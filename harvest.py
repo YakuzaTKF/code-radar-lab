@@ -14,6 +14,7 @@ from radar import GitHub, SourceError, assess, validate
 from context_pack import pack, PACK_VERSION
 from vault_store import Vault, StorageHTTP
 from research import enrich, rank_key, agenda_summary
+from research_state import compact_state, read_entries
 
 
 class BudgetGitHub(GitHub):
@@ -47,9 +48,9 @@ def analyze(client, name, old):
     metadata = client.public_repo(name)
     ref = urllib.parse.quote(metadata['default_branch'], safe='')
     commit = client.get('/repos/' + name + '/commits/' + ref)['sha']
-    reused = old.get('commit') == commit and 'entries' in old
+    reused = old.get('commit') == commit and ('entries' in old or 'entries_zlib_base64' in old)
     if reused:
-        entries = old['entries']
+        entries = read_entries(old)
     else:
         tree = client.get('/repos/' + name + '/git/trees/' + commit, {'recursive': '1'})
         if tree.get('truncated'):
@@ -180,7 +181,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
 
 
 def persist(vault, report, state, snapshots, profiles):
-    files = {'data/catalog.json': report, 'data/harvest-state.json': state}
+    files = {'data/catalog.json': report, 'data/harvest-state.json': compact_state(state)}
     routes = route(snapshots, profiles)
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
     for profile_id, records in routes.items():
