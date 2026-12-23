@@ -115,6 +115,8 @@
         "yt-dlp download queue stars:>=50"
       ]
     }
-  ]
+  ],
+  "exploration": {
+    "enabled": true
+  }
 }
-
