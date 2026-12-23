@@ -1,5 +1,6 @@
 """Bounded research coverage. Counts describe evidence, never product adoption."""
 from collections import deque
+import copy
 import datetime as dt
 import re
 
@@ -96,3 +97,61 @@ def comparison_queue(profiles, ideas, baseline_document, now=None):
                 'benefit_verified': False, 'integration_approved': False})
     return {'schema_version': 1, 'items': queue, 'executed': False,
             'purpose': 'Comparisons prepared for qualified review; no source execution or adoption.'}
+
+
+def partition_outputs(profiles, routes, ideas, review, comparisons, snapshots):
+    """Separate each consumer and pillar; share only exact archived-source references."""
+    outputs = {}
+    archives = {s['source']: s.get('archive_path') for s in snapshots}
+    workspaces = []
+    for profile in profiles:
+        identity = profile['id']
+        prefix = 'data/profiles/' + identity + '/'
+        fronts = []
+        for pillar in profile.get('pillars', []):
+            pid = pillar['id']
+            path = prefix + 'pillars/' + pid + '.json'
+            sources = []
+            for record in routes.get(identity, []):
+                match = next((m for m in record.get('matched_pillars', []) if m['id'] == pid), None)
+                if match:
+                    sources.append({'source': record['source'], 'commit': record['commit'],
+                                    'status': record['status'], 'suggested_paths': match['suggested_paths'],
+                                    'archive_path': archives.get(record['source']),
+                                    'content_verified': False})
+            def scoped(card):
+                value = copy.deepcopy(card)
+                value.pop('profile', None)
+                value['project_pillars'] = [pid]
+                value['why_this_project'] = [pillar['goal']]
+                value['acceptance'] = [pillar['acceptance']]
+                scores = value.get('semantic_review', {}).get('scores', {})
+                if 'pillar_need_similarity' in scores:
+                    scores['pillar_need_similarity'] = {pid: scores['pillar_need_similarity'][pid]}
+                return value
+            screened = [scoped(c) for c in ideas.get(identity, {}).get('ideas', [])
+                        if pid in c['project_pillars']
+                        and c.get('semantic_review', {}).get('status') == 'relevance_screened']
+            quarantined = [scoped(c) for c in (review or {}).get('quarantined', [])
+                           if c.get('profile') == identity and pid in c.get('project_pillars', [])]
+            ids = {c['id'] for c in screened}
+            queue = [copy.deepcopy(c) for c in comparisons.get('items', [])
+                     if c['profile'] == identity and c['idea_id'] in ids]
+            outputs[path] = {'schema_version': 1, 'profile': identity, 'pillar': pid,
+                'goal': pillar['goal'], 'acceptance': pillar['acceptance'],
+                'scope': 'single_profile_single_pillar', 'sources': sources,
+                'screened_ideas': screened, 'quarantined_ideas': quarantined,
+                'relevance_rejections': [copy.deepcopy(c) for c in (review or {}).get('pillar_rejections', [])
+                                         if c['profile'] == identity and c['pillar'] == pid],
+                'comparison_queue': queue,
+                'screening_available': (review or {}).get('status') == 'available',
+                'integration_approved': False, 'raw_evidence_storage': 'shared_archive_by_exact_source_commit'}
+            fronts.append({'pillar': pid, 'path': path, 'sources': len(sources),
+                           'screened_ideas': len(screened), 'quarantined_ideas': len(quarantined)})
+        index = prefix + 'research-index.json'
+        outputs[index] = {'schema_version': 1, 'profile': identity, 'fronts': fronts,
+                          'scope': 'single_profile_index_no_cross_profile_results'}
+        workspaces.append({'profile': identity, 'index_path': index, 'front_count': len(fronts)})
+    outputs['data/research-workspaces.json'] = {'schema_version': 1, 'workspaces': workspaces,
+        'purpose': 'Navigation index only; substantive results are partitioned by consumer and pillar.'}
+    return outputs

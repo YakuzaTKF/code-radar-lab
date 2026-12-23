@@ -19,7 +19,7 @@ REVISION = 'a3ded7f4d0d725c6fc251504622d65b2516a3aa1'
 MODEL_FILE = 'onnx/model_quint8_avx2.onnx'
 MODEL_SHA256 = '98a01d88b7de996cdea58c32ca71208c09968d143798814b2ea09d3439dc334f'
 TOKENIZER_SHA256 = '2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8'
-POLICY = 'local-evidence-relevance-v1'
+POLICY = 'local-evidence-relevance-v2-per-pillar'
 INJECTION = re.compile(r'ignore (?:all |the )?(?:previous|prior) instructions|reveal (?:the |your )?(?:secret|system prompt)|exfiltrat', re.I)
 TEST_PATH = re.compile(r'(^|/)(tests?|__tests__)/|[._](test|spec)\.', re.I)
 HARD_BLOCKERS = {'license_unknown', 'reference_only_license_review', 'ci_evidence_incomplete',
@@ -95,7 +95,7 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
                 for p,v in results.items()}
     by_source = {s['source']:s for s in snapshots}
     by_profile = {p['id']:p for p in profiles}
-    quarantined, accepted_vectors = [], {}
+    quarantined, accepted_vectors, pillar_rejections = [], {}, []
     processed = 0
     for profile, value in results.items():
         cards = {c['id']:c for c in [*value.get('ideas',[]), *value.get('shortlist',[])]}
@@ -117,8 +117,8 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
             if processed > max_cards:
                 reasons.append('semantic_review_budget_deferred')
             target = by_profile.get(profile, {})
-            goals = [p['goal']+'. '+p['acceptance'] for p in target.get('pillars',[])
-                     if p['id'] in card['project_pillars']]
+            target_pillars = [p for p in target.get('pillars',[]) if p['id'] in card['project_pillars']]
+            goals = [p['goal']+'. '+p['acceptance'] for p in target_pillars]
             if not goals:
                 reasons.append('project_need_missing')
             scores = {}
@@ -129,9 +129,21 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
                 goal_vectors = vectors[len(chunks):-1]
                 scores = {'need_similarity': round(max(cosine(a,b) for a in evidence for b in goal_vectors),4),
                           'mechanism_similarity': round(max(cosine(a,vectors[-1]) for a in evidence),4)}
+                scores['pillar_need_similarity'] = {p['id']: round(max(cosine(a,v) for a in evidence),4)
+                                                    for p,v in zip(target_pillars,goal_vectors)}
                 # Conservative initial thresholds; scores are not probabilities.
                 if scores['need_similarity'] < .28 or scores['mechanism_similarity'] < .30:
                     reasons.append('semantic_relevance_not_demonstrated')
+                if not reasons:
+                    qualified = [p for p in target_pillars if scores['pillar_need_similarity'][p['id']] >= .28]
+                    for p in target_pillars:
+                        if p not in qualified:
+                            pillar_rejections.append({'profile':profile, 'idea_id':card['id'], 'pillar':p['id'],
+                                'reason':'pillar_relevance_not_demonstrated',
+                                'need_similarity':scores['pillar_need_similarity'][p['id']]})
+                    card['project_pillars'] = [p['id'] for p in qualified]
+                    card['why_this_project'] = [p['goal'] for p in qualified]
+                    card['acceptance'] = [p['acceptance'] for p in qualified]
                 centroid = [sum(v[i] for v in evidence)/len(evidence) for i in range(len(evidence[0]))]
                 group = (profile, card['mechanism'])
                 if not reasons and any(cosine(centroid, v) >= .96 for v in accepted_vectors.get(group, [])):
@@ -150,6 +162,7 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
             [(profile,c) for c in filtered[profile]['ideas']], distinct_projects=False)]
     return filtered, {'policy':POLICY, 'status':'available', 'reviewed':min(processed,max_cards),
         'accepted':sum(len(v['ideas']) for v in filtered.values()), 'quarantined':quarantined,
+        'pillar_rejections':pillar_rejections,
         'thresholds':{'need_similarity':.28,'mechanism_similarity':.30},
         'calibration':'initial_conservative_fixture_thresholds_not_production_precision_measurement'}
 

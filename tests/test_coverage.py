@@ -2,7 +2,8 @@ import copy
 import datetime as dt
 import unittest
 
-from coverage import fair_order, evidence_paths, coverage_summary, comparison_queue
+from coverage import fair_order, evidence_paths, coverage_summary, comparison_queue, partition_outputs
+from semantic_filter import screen
 from context_pack import select, pack, PACK_VERSION
 from research import validate_research
 from collection import bounded_cache
@@ -117,6 +118,56 @@ class CoverageTests(unittest.TestCase):
         result=bounded_cache(state,max_bytes=250)
         self.assertNotIn('context_pack',result['sample/source'])
         self.assertEqual(result['sample/source']['routed_profiles'],['project'])
+
+    def test_front_outputs_do_not_mix_consumers_pillars_or_comparison_queues(self):
+        card,snap,profile=fixture()
+        profile['pillars'].append({'id':'other','goal':'Other need','acceptance':'Other acceptance'})
+        second=copy.deepcopy(profile);second['id']='second-project'
+        card['semantic_review']={'status':'relevance_screened','scores':{'pillar_need_similarity':{'resume':.8,'other':.1}}}
+        card['project_pillars']=['resume']
+        routes={'project':[{'source':snap['source'],'commit':snap['commit'],'status':'candidate',
+                 'matched_pillars':[{'id':'resume','suggested_paths':['src/work.py']}]}],
+                'second-project':[]}
+        ideas={'project':{'ideas':[card]}}
+        comparison={'items':[{'profile':'project','idea_id':card['id']},
+                             {'profile':'second-project','idea_id':card['id']}]}
+        before=copy.deepcopy(card)
+        output=partition_outputs([profile,second],routes,ideas,{'status':'available','quarantined':[]},comparison,[snap])
+        front=output['data/profiles/project/pillars/resume.json']
+        self.assertEqual(front['screened_ideas'][0]['project_pillars'],['resume'])
+        self.assertEqual(front['screened_ideas'][0]['semantic_review']['scores']['pillar_need_similarity'],{'resume':.8})
+        self.assertEqual(len(front['comparison_queue']),1)
+        self.assertEqual(output['data/profiles/project/pillars/other.json']['screened_ideas'],[])
+        self.assertEqual(output['data/profiles/second-project/pillars/resume.json']['sources'],[])
+        self.assertEqual(output['data/profiles/second-project/pillars/resume.json']['screened_ideas'],[])
+        self.assertEqual(card,before)
+
+    def test_shared_evidence_is_referenced_without_copying_implementation_between_fronts(self):
+        card,snap,profile=fixture();snap['archive_path']='data/sources/example/'+snap['commit']+'.json'
+        profile['pillars'].append({'id':'another','goal':'Another goal','acceptance':'Another acceptance'})
+        record={'source':snap['source'],'commit':snap['commit'],'status':'review',
+                'matched_pillars':[{'id':'resume','suggested_paths':['src/one.py']},
+                                  {'id':'another','suggested_paths':['src/two.py']}]}
+        output=partition_outputs([profile],{'project':[record]}, {},None,{'items':[]},[snap])
+        one=output['data/profiles/project/pillars/resume.json']
+        two=output['data/profiles/project/pillars/another.json']
+        self.assertEqual(one['sources'][0]['archive_path'],two['sources'][0]['archive_path'])
+        self.assertNotEqual(one['sources'][0]['suggested_paths'],two['sources'][0]['suggested_paths'])
+        self.assertFalse(one['screening_available'])
+        self.assertNotIn('Persist unfinished',str(output))
+
+    def test_similarity_for_one_pillar_does_not_promote_an_unrelated_pillar(self):
+        card,snap,profile=fixture()
+        profile['pillars'].append({'id':'unrelated','goal':'UNRELATED_GOAL','acceptance':'Different acceptance'})
+        card['project_pillars'].append('unrelated')
+        class Model:
+            def encode(self,texts):
+                return [[0.,1.] if 'UNRELATED_GOAL' in t else [1.,0.] for t in texts]
+        result,review=screen({'project':{'ideas':[card],'shortlist':[]}},[snap],[profile],Model())
+        selected=result['project']['ideas'][0]
+        self.assertEqual(selected['project_pillars'],['resume'])
+        self.assertEqual(review['pillar_rejections'][0]['pillar'],'unrelated')
+        self.assertEqual(card['project_pillars'],['resume','unrelated'])
 
 
 if __name__=='__main__': unittest.main()
