@@ -1,13 +1,15 @@
 """Task-specific retrieval and paired-outcome measurements; no source execution."""
 import argparse
 import json
+import math
+import statistics
 import time
 from pathlib import Path
 from research_library import retrieve, digest, HEX
 
 
-def evaluate(index,cases,encoder=None):
-    if not isinstance(cases,list) or not 1<=len(cases)<=100:raise ValueError('Invalid evaluation cases')
+def evaluate(index,cases,encoder=None,reranker=None,now=None):
+    if not isinstance(cases,list) or not 1<=len(cases)<=500:raise ValueError('Invalid evaluation cases')
     rows=[]
     for case in cases:
         expected=set(case['expected_ids'])
@@ -15,20 +17,34 @@ def evaluate(index,cases,encoder=None):
         if not isinstance(labels,dict) or not set(labels)<=expected or not all(HEX.fullmatch(v) for v in labels.values()):
             raise ValueError('Invalid evaluation source revisions')
         current={c['id']:c['commit'] for c in index['cards']}
-        stale=any(identity in current and current[identity]!=commit for identity,commit in labels.items())
-        started=time.perf_counter();result=retrieve(index,case['request'],encoder)
+        stale=any(current.get(identity)!=commit for identity,commit in labels.items()) or not expected <= set(current)
+        started=time.perf_counter();result=retrieve(index,case['request'],encoder,now=now,reranker=reranker)
         elapsed=(time.perf_counter()-started)*1000
         found=[c['id'] for c in result['items']]
         hit=len(expected & set(found))
+        ranks=[i for i,identity in enumerate(found,1) if identity in expected]
+        dcg=sum(1/math.log2(rank+1) for rank in ranks)
+        ideal=sum(1/math.log2(rank+1) for rank in range(1,min(len(expected),case['request'].get('limit',5))+1))
         rows.append({'id':case['id'],'expected':len(expected),'returned':len(found),'hits':hit,
             'recall_at_k':hit/len(expected) if expected and not stale else None,
             'precision_at_k':hit/len(found) if found and not stale else None,
             'label_revision_mismatch':stale,
+            'reciprocal_rank':1/min(ranks) if ranks and not stale else (0 if expected and not stale else None),
+            'ndcg_at_k':dcg/ideal if ideal and not stale else None,
+            'false_acceptance':bool(found) if not expected else None,
+            'tags':case.get('tags',[]), 'reranking':result.get('reranking','disabled'),
             'correct_abstention':not found if not expected else None,
             'mode':result['retrieval_mode'],'latency_ms':round(elapsed,3),'context_chars':result['chars']})
     positives=[r for r in rows if r['expected'] and not r['label_revision_mismatch']]
+    latencies=sorted(r['latency_ms'] for r in rows)
+    negatives=[r for r in rows if not r['expected']]
     return {'schema_version':1,'cases':rows,'case_count':len(rows),
         'corpus_digest':digest(index),'label_revision_mismatch_cases':sum(r['label_revision_mismatch'] for r in rows),
+        'mrr_at_k':sum(r['reciprocal_rank'] for r in positives)/len(positives) if positives else None,
+        'ndcg_at_k':sum(r['ndcg_at_k'] for r in positives)/len(positives) if positives else None,
+        'false_acceptance_rate':sum(r['false_acceptance'] for r in negatives)/len(negatives) if negatives else None,
+        'p50_latency_ms':statistics.median(latencies),
+        'p95_latency_ms':latencies[math.ceil(.95*len(latencies))-1],
         'mean_recall_at_k':sum(r['recall_at_k'] for r in positives)/len(positives) if positives else None,
         'correct_abstentions':sum(r['correct_abstention'] is True for r in rows),
         'mean_latency_ms':round(sum(r['latency_ms'] for r in rows)/len(rows),3),
