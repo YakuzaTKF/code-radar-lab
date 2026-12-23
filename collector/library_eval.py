@@ -8,7 +8,7 @@ from pathlib import Path
 from research_library import retrieve, digest, HEX
 
 
-def evaluate(index,cases,encoder=None,reranker=None,now=None):
+def evaluate(index,cases,encoder=None,now=None):
     if not isinstance(cases,list) or not 1<=len(cases)<=500:raise ValueError('Invalid evaluation cases')
     rows=[]
     for case in cases:
@@ -18,7 +18,7 @@ def evaluate(index,cases,encoder=None,reranker=None,now=None):
             raise ValueError('Invalid evaluation source revisions')
         current={c['id']:c['commit'] for c in index['cards']}
         stale=any(current.get(identity)!=commit for identity,commit in labels.items()) or not expected <= set(current)
-        started=time.perf_counter();result=retrieve(index,case['request'],encoder,now=now,reranker=reranker)
+        started=time.perf_counter();result=retrieve(index,case['request'],encoder,now=now)
         elapsed=(time.perf_counter()-started)*1000
         found=[c['id'] for c in result['items']]
         hit=len(expected & set(found))
@@ -32,7 +32,7 @@ def evaluate(index,cases,encoder=None,reranker=None,now=None):
             'reciprocal_rank':1/min(ranks) if ranks and not stale else (0 if expected and not stale else None),
             'ndcg_at_k':dcg/ideal if ideal and not stale else None,
             'false_acceptance':bool(found) if not expected else None,
-            'tags':case.get('tags',[]), 'reranking':result.get('reranking','disabled'),
+            'tags':case.get('tags',[]),
             'correct_abstention':not found if not expected else None,
             'mode':result['retrieval_mode'],'latency_ms':round(elapsed,3),'context_chars':result['chars']})
     positives=[r for r in rows if r['expected'] and not r['label_revision_mismatch']]

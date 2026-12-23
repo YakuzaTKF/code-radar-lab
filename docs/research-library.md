@@ -87,40 +87,19 @@ parciais, funções maiores e outras linguagens continuam no recorte limitado. N
 pai é obtido de outra revisão, arquivo, produto ou pilar. Índices anteriores permanecem
 compatíveis. Isso não é uma implementação completa de AutoMergingRetriever.
 
-O reranker é opcional e fica **desativado por padrão**. Preparação explícita, somente
-com arquivos públicos de modelo:
-
-```bash
-python collector/library_reranker.py --prepare .reranker-model --smoke .reranker-model
-python collector/library_cli.py query --index /privado/indice.json --request /privado/pedido.json --reranker-dir .reranker-model
-```
-
-Usa o cross-encoder multilíngue
-[`mmarco-mMiniLMv2-L12-H384-v1`](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1),
-Apache-2.0, revisão `1427fd652930e4ba29e8149678df786c240d8825`.
-Modelo ONNX quantizado (118.620.016 bytes) e tokenizer (17.082.660 bytes) têm SHA256
-fixados no código. Reutiliza as dependências semânticas atuais. Inicializar e consultar
-nunca baixam arquivos, não executam código do modelo nem enviam texto a uma API.
-Os arquivos são verificados antes da sessão CPU. O teste de CI usa somente texto sintético.
-
-Reordena no máximo vinte candidatos já elegíveis e preserva prioridade dos símbolos
-exatos, escopo, evidências e orçamento. Usa logits, sem interpretá-los como probabilidade
-ou verdade. Em erro, retorna o ranking anterior com `unavailable_fallback`.
-`--lexical-only` mantém BM25, sem reranking.
-
-A comparação prospectiva privada de trinta consultas preservou MRR/nDCG, mas o reranker
-não melhorou o ranking e aumentou a latência. Portanto ele não foi habilitado por padrão.
-A exigência de identificadores reduziu falsos aceites nessa amostra. Os rótulos foram
-produzidos por inspeção do assistente e congelados antes do ensaio; não são revisão
-humana independente nem estimativa da população.
+O ensaio prospectivo de trinta consultas preservou MRR/nDCG com reranking,
+mas não mostrou ganho e aumentou latência. A implementação, opção da CLI,
+modelos e job de CI do experimento foram removidos. Somente as medições
+históricas permanecem no acervo privado. Os rótulos vieram de inspeção do
+assistente e foram congelados antes do ensaio; não são revisão humana
+independente nem estimativa da população.
 
 O avaliador agora registra MRR, nDCG, falsos aceites, p50/p95 e tamanho do contexto.
 Rótulos cujo cartão sumiu ou mudou de commit ficam não comparáveis. Falhas em perguntas
 negativas permanecem visíveis; não se ajusta um limiar e se reapresenta o mesmo conjunto
 como validação independente. Ganho real no produto ainda exige tarefas pareadas.
 
-Referências de projeto: [FlashRank](https://github.com/PrithivirajDamodaran/FlashRank)
-para o padrão de reranking local, [LlamaIndex](https://github.com/run-llama/llama_index)
+Referências de projeto: [LlamaIndex](https://github.com/run-llama/llama_index)
 para contexto pai limitado, [Haystack](https://github.com/deepset-ai/haystack) para fusão,
 e [Ragas](https://github.com/vibrantlabsai/ragas) para avaliação separada. A implementação
 é pequena e própria; esses frameworks não foram adicionados como dependências.
