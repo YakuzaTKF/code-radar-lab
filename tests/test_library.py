@@ -164,6 +164,7 @@ class LibraryTests(unittest.TestCase):
         idx=index();idx['cards'][0]['observed_at']=dt.datetime.now(dt.timezone.utc).isoformat()
         result=evaluate(idx,cases)
         self.assertEqual(result['mean_recall_at_k'],1);self.assertEqual(result['correct_abstentions'],1)
+        self.assertGreaterEqual(result['mean_latency_ms'],0);self.assertLessEqual(result['max_context_chars'],12000)
         self.assertFalse(result['production_quality_verified'])
 
     def test_paired_metrics_require_evidence_and_never_self_certify(self):
