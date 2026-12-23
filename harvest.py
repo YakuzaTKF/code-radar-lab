@@ -13,6 +13,7 @@ import urllib.parse
 from radar import GitHub, SourceError, assess, validate
 from context_pack import pack, PACK_VERSION
 from vault_store import Vault, StorageHTTP
+from research import enrich, rank_key, agenda_summary
 
 
 class BudgetGitHub(GitHub):
@@ -80,23 +81,32 @@ def record(snapshot, profile):
         result['status'] = 'review'
         result['reasons'].append('reported_ci_failure')
     result['reuse_choices'] = ['dependency', 'licensed_adaptation', 'own_implementation']
-    return result
+    return enrich(result, snapshot, profile)
 
 
 def route(snapshots, profiles):
     routed = {}
     for profile in validate({'profiles': profiles}):
         records = [record(s, profile) for s in snapshots]
-        routed[profile['id']] = sorted((r for r in records if r['keyword_matches'] or r['source'] in profile.get('seeds', [])),
-            key=lambda r: (r['status'] != 'candidate', -r['score'], r['source']))
+        routed[profile['id']] = sorted((r for r in records if
+            (r['domain_match'] and (r['matched_pillars'] if profile.get('pillars') else r['keyword_matches']))
+            or r['source'] in profile.get('seeds', [])), key=rank_key)
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None):
     profiles = validate(catalog)
+    private_profiles = validate({'profiles': routing_profiles}) if routing_profiles else []
     previous = previous or {}
     associations, errors, warnings = {}, [], []
     seeds = []
+    # Private source names are public references, not consumer identities. Never
+    # send private queries, pillar text, issue URLs or target repositories to search.
+    for profile in private_profiles:
+        for name in profile.get('seeds', []):
+            if name not in seeds:
+                seeds.append(name)
+            associations.setdefault(name, set()).add(profile['id'])
     for profile in profiles:
         for name in profile.get('seeds', []):
             if name not in seeds:
@@ -134,17 +144,21 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8):
                 errors.append({'source': name, 'error': str(error)})
     snapshots.sort(key=lambda s: s['source'])
     channels = route(snapshots, profiles)
+    private_routes = route(snapshots, private_profiles) if private_profiles else {}
     by_name = {s['source']: s for s in snapshots}
     ranked = {}
-    for records in channels.values():
+    for records in [*channels.values(), *private_routes.values()]:
         for item in records:
             if item['status'] == 'candidate':
-                ranked[item['source']] = max(ranked.get(item['source'], 0), item['score'])
+                value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
+                ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
     packs = {}
-    for name in sorted(ranked, key=lambda n: (-ranked[n], n))[:pack_limit]:
+    for name in sorted(ranked, key=lambda n: (*(-v for v in ranked[n]), n))[:pack_limit]:
         snap = by_name[name]
         existing = previous.get(name, {}).get('context_pack')
-        keywords = sorted({k for p in profiles if p['id'] in associations[name] for k in p['keywords']})
+        keywords = sorted({k for p in [*profiles, *private_profiles]
+                           if p['id'] in associations[name]
+                           for k in [*p['keywords'], *(k for pillar in p.get('pillars', []) for k in pillar['keywords'])]})
         if (existing and existing.get('commit') == snap['commit']
                 and existing.get('format_version') == PACK_VERSION
                 and existing.get('selection_keywords') == keywords):
@@ -167,7 +181,9 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8):
 
 def persist(vault, report, state, snapshots, profiles):
     files = {'data/catalog.json': report, 'data/harvest-state.json': state}
-    for profile_id, records in route(snapshots, profiles).items():
+    routes = route(snapshots, profiles)
+    files['data/research-agenda.json'] = agenda_summary(profiles, routes)
+    for profile_id, records in routes.items():
         files['data/profiles/' + profile_id + '/candidates.json'] = records
     return vault.save(files)
 
@@ -196,7 +212,8 @@ def main():
             validate({'profiles': profiles})
         stage = 'public_discovery'
         client = BudgetGitHub(os.getenv('GH_TOKEN', ''))
-        report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit)
+        report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
+                                          routing_profiles=profiles)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
@@ -232,3 +249,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+

@@ -88,6 +88,8 @@ def validate(config):
     if not profiles or len(profiles) > 20 or len(set(ids)) != len(ids) or not all(SLUG.fullmatch(s) for s in ids):
         raise ValueError('Use 1-20 unique profile IDs containing lowercase letters, numbers, _ or -')
     for p in profiles:
+        from research import validate_research
+        validate_research(p)
         if len(p.get('queries', [])) > 3 or len(p.get('seeds', [])) > 10:
             raise ValueError('Profile query/seed budget exceeded')
         if not all(REPO.fullmatch(s) for s in p.get('seeds', [])):
@@ -294,3 +296,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
