@@ -124,6 +124,9 @@ def adaptive_order(names, previous, associations, knowledge, now=None):
         # changed commits must remain eligible to avoid suppressing discoveries.
         positive = any(d['decision'] in ('study', 'trial') for d in feedback)
         scarce = min((coverage.get(p, 0) for p in associations.get(name, [])), default=0)
-        return (not unseen, age < 3600, not positive, name.lower() in observations,
-                scarce, -min(age, 7*86400), order[name])
+        # Age buckets precede feedback so thousands of low-coverage sources
+        # cannot indefinitely starve a source that already has a hypothesis.
+        age_bucket = int(age // 3600) if not unseen else 0
+        return (not unseen, age < 3600, -age_bucket, not positive, scarce,
+                name.lower() in observations, order[name])
     return sorted(dict.fromkeys(names), key=priority)

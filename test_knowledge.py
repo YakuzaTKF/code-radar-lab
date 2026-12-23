@@ -172,6 +172,13 @@ class KnowledgeTests(unittest.TestCase):
         ordered = adaptive_order(['sample/old','sample/new'], previous, {}, empty_state(), NOW)
         self.assertEqual(ordered, ['sample/new','sample/old'])
 
+    def test_old_known_sources_cannot_be_starved_by_uncovered_recent_ones(self):
+        previous = {'sample/known': {'observed_at':(NOW-dt.timedelta(days=2)).isoformat()},
+                    'sample/recent': {'observed_at':(NOW-dt.timedelta(hours=2)).isoformat()}}
+        graph = {**empty_state(), 'nodes':[{'id':'known','kind':'source','source':'sample/known'}]}
+        result = adaptive_order(['sample/recent','sample/known'], previous, {}, graph, NOW)
+        self.assertEqual(result[0], 'sample/known')
+
     def test_watchdog_detects_stale_heartbeat_and_failure(self):
         heartbeat = {'observed_at': (NOW-dt.timedelta(hours=2)).isoformat(), 'status':'running'}
         status = assess_health(heartbeat, {'last_run':NOW.isoformat()}, True, [], NOW)
