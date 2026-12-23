@@ -66,11 +66,12 @@ def validate_index(index, profile):
 def build_index(profile, ideas, snapshots, previous=None, now=None):
     now=now or dt.datetime.now(dt.timezone.utc)
     identity=profile['id']; by_source={s['source']:s for s in snapshots}
+    observed_sources={name.lower() for name in by_source}
     cards=[]
     # Current observations replace earlier claims about that source. Sources
     # absent from this round can remain references for at most thirty days.
     for old in (previous or {}).get('cards',[]):
-        if (old.get('profile')==identity and old.get('source') not in by_source
+        if (old.get('profile')==identity and old.get('source','').lower() not in observed_sources
                 and old.get('policy')==POLICY and 0 <= (now-utc(old['observed_at'])).total_seconds()<=30*86400
                 and set(old.get('pillars',[]))<=set(p['id'] for p in profile.get('pillars',[]))):
             cards.append(copy.deepcopy(old))

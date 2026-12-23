@@ -77,6 +77,12 @@ class LibraryTests(unittest.TestCase):
         s['observed_at']=(NOW-dt.timedelta(days=31)).isoformat()
         self.assertFalse(build_index(p,{'ideas':[c]},[s],now=NOW)['cards'])
 
+    def test_source_case_change_does_not_duplicate_a_stable_card(self):
+        old=index();p,c,s=fixture(source='Sample/Source')
+        built=build_index(p,{'ideas':[c]},[s],old,now=NOW)
+        self.assertEqual(len(built['cards']),1)
+        self.assertEqual(built['cards'][0]['source'],'Sample/Source')
+
     def test_quarantine_wrong_commit_license_and_instruction_are_not_indexed(self):
         for kind in ['quarantine','commit','license','instruction']:
             p,c,s=fixture()
@@ -158,6 +164,7 @@ class LibraryTests(unittest.TestCase):
         idx=index();idx['cards'][0]['observed_at']=dt.datetime.now(dt.timezone.utc).isoformat()
         result=evaluate(idx,cases)
         self.assertEqual(result['mean_recall_at_k'],1);self.assertEqual(result['correct_abstentions'],1)
+        self.assertGreaterEqual(result['mean_latency_ms'],0);self.assertLessEqual(result['max_context_chars'],12000)
         self.assertFalse(result['production_quality_verified'])
 
     def test_paired_metrics_require_evidence_and_never_self_certify(self):

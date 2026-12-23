@@ -1,6 +1,7 @@
 """Task-specific retrieval and paired-outcome measurements; no source execution."""
 import argparse
 import json
+import time
 from pathlib import Path
 from research_library import retrieve
 
@@ -10,18 +11,21 @@ def evaluate(index,cases,encoder=None):
     rows=[]
     for case in cases:
         expected=set(case['expected_ids'])
-        result=retrieve(index,case['request'],encoder)
+        started=time.perf_counter();result=retrieve(index,case['request'],encoder)
+        elapsed=(time.perf_counter()-started)*1000
         found=[c['id'] for c in result['items']]
         hit=len(expected & set(found))
         rows.append({'id':case['id'],'expected':len(expected),'returned':len(found),'hits':hit,
             'recall_at_k':hit/len(expected) if expected else None,
             'precision_at_k':hit/len(found) if found else None,
             'correct_abstention':not found if not expected else None,
-            'mode':result['retrieval_mode']})
+            'mode':result['retrieval_mode'],'latency_ms':round(elapsed,3),'context_chars':result['chars']})
     positives=[r for r in rows if r['expected']]
     return {'schema_version':1,'cases':rows,'case_count':len(rows),
         'mean_recall_at_k':sum(r['recall_at_k'] for r in positives)/len(positives) if positives else None,
         'correct_abstentions':sum(r['correct_abstention'] is True for r in rows),
+        'mean_latency_ms':round(sum(r['latency_ms'] for r in rows)/len(rows),3),
+        'max_context_chars':max(r['context_chars'] for r in rows),
         'meaning':'Agreement with provided labels, not population precision or product benefit.',
         'production_quality_verified':False}
 
