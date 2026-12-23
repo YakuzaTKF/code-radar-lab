@@ -10,13 +10,13 @@ import re
 import sys
 import urllib.parse
 
-from radar import GitHub, SourceError, SourceHTTP, assess, validate, request_json
+from radar import GitHub, SourceError, SourceHTTP, BudgetExhausted, assess, validate, request_json
 from context_pack import pack, PACK_VERSION
 from vault_store import Vault, StorageHTTP
 from research import enrich, rank_key, agenda_summary
 from research_state import compact_state, read_entries
 from collection import (TREE_VERSION, SourceSkipped, source_tree, bounded_cache,
-                        write_archives, collection_metrics)
+                        write_archives, collection_metrics, save_outputs)
 from discovery import (MECHANISMS, exploration_queries, select_sources, context_plan,
                        opportunities, brief, validate_inputs, stamp)
 
@@ -26,14 +26,16 @@ class BudgetGitHub(GitHub):
         super().__init__(token)
         import threading
         self.calls = 0
+        self.core_calls = 0
+        self.search_calls = 0
         self.limit = limit
         self.lock = threading.Lock()
 
     def reserve(self, path):
         import time
         with self.lock:
-            if self.calls >= self.limit:
-                raise SourceError('API request budget exhausted')
+            if self.limit <= 0:
+                raise BudgetExhausted('API request budget exhausted')
             if path.startswith('/search/'):
                 if getattr(self, 'search_remaining', 1) <= 0:
                     raise SourceError('Search request budget exhausted')
@@ -43,6 +45,11 @@ class BudgetGitHub(GitHub):
                 if delay:
                     time.sleep(delay)
                 self.next_search = time.monotonic() + 2.1
+                self.search_calls += 1
+            else:
+                if self.core_calls >= self.limit:
+                    raise BudgetExhausted('API request budget exhausted')
+                self.core_calls += 1
             self.calls += 1
 
     def get(self, path, params=None):
@@ -52,7 +59,9 @@ class BudgetGitHub(GitHub):
     def fit_available_quota(self):
         resources = self.get('/rate_limit').get('resources', {})
         remaining = resources.get('core', {}).get('remaining', 0)
-        self.limit = min(self.limit, self.calls + max(0, remaining - 50))
+        # /rate_limit is free in the primary bucket; search has its own bucket.
+        self.core_calls = 0
+        self.limit = min(self.limit, max(0, remaining))
         self.search_remaining = resources.get('search', {}).get('remaining', 0)
 
 
@@ -192,63 +201,94 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                         key=lambda n: (previous.get(n, {}).get('observed_at', ''), n))
     names = select_sources(seeds, discovered, exploratory, previous, max_repos) if exploration or exploratory else (seeds + discovered)[:max_repos]
     state = dict(previous)
+    for name in associations:
+        state.setdefault(name, {'source': name, 'discovered_at': now.isoformat(), 'observed_at': ''})
     snapshots, reused_count, changed_count, skipped_count = [], 0, 0, 0
+    attempted, quota_deferred = set(), set()
+    packs, new_pack_count = {}, 0
+
+    def remaining():
+        return client.limit - getattr(client, 'core_calls', client.calls) if type(getattr(client, 'calls', None)) is int and hasattr(client, 'limit') else float('inf')
+
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = {pool.submit(analyze, client, name, previous.get(name, {})): name for name in names}
-        for future in as_completed(futures):
-            name = futures[future]
-            try:
-                snap, reused = future.result()
-                state[name] = snap
-                snapshots.append(snap)
-                reused_count += int(reused)
-                changed_count += int(not reused)
-                warnings.extend({'source': name, 'warning': w} for w in snap['warnings'])
-            except SourceSkipped as error:
-                skipped_count += 1
-                state[name] = {'source': name, 'observed_at': now.isoformat(),
-                               'retry_after': (now + dt.timedelta(days=7)).isoformat(),
-                               'skip_reason': str(error)}
-            except SourceError as error:
-                # Prior snapshot remains in state but is not reported as fresh evidence.
-                errors.append({'source': name, 'error': str(error)})
+        for offset in range(0, len(names), 15):
+            if remaining() < 4:
+                break
+            wave = names[offset:offset+15]
+            attempted.update(wave)
+            futures = {pool.submit(analyze, client, name, previous.get(name, {})): name for name in wave}
+            for future in as_completed(futures):
+                name = futures[future]
+                try:
+                    snap, reused = future.result()
+                    state[name] = snap
+                    snapshots.append(snap)
+                    reused_count += int(reused)
+                    changed_count += int(not reused)
+                    warnings.extend({'source': name, 'warning': w} for w in snap['warnings'])
+                except SourceSkipped as error:
+                    skipped_count += 1
+                    state[name] = {'source': name, 'observed_at': now.isoformat(),
+                                   'retry_after': (now + dt.timedelta(days=7)).isoformat(),
+                                   'skip_reason': str(error)}
+                except BudgetExhausted:
+                    quota_deferred.add(name)
+                except SourceError as error:
+                    errors.append({'source': name, 'error': str(error)})
+            # Interleave context with discovery so a large backlog cannot spend
+            # all available quota before any useful source excerpts are read.
+            snapshots.sort(key=lambda s: s['source'])
+            channels = route(snapshots, profiles)
+            private_routes = route(snapshots, private_profiles) if private_profiles else {}
+            by_name = {s['source']: s for s in snapshots}
+            ranked = {}
+            for records in [*channels.values(), *private_routes.values()]:
+                for item in records:
+                    if item['status'] == 'candidate':
+                        value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
+                        ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
+            wave_new = 0
+            for name in context_plan(ranked, snapshots, len(snapshots)):
+                if name in packs or len(packs) >= pack_limit:
+                    continue
+                if wave_new >= 4 and offset + 15 < len(names):
+                    break
+                snap = by_name[name]
+                existing = previous.get(name, {}).get('context_pack')
+                keywords = sorted({k for p in [*profiles, *private_profiles]
+                                   if p['id'] in associations[name] or name in previous
+                                   for k in [*p['keywords'], *(k for pillar in p.get('pillars', []) for k in pillar['keywords'])]})
+                if '__exploration' in associations[name]:
+                    keywords = sorted(set(keywords) | {k for spec in MECHANISMS.values() for k in spec['terms']})
+                if (existing and existing.get('commit') == snap['commit']
+                        and existing.get('format_version') == PACK_VERSION
+                        and existing.get('selection_keywords') == keywords):
+                    packs[name] = existing
+                else:
+                    if remaining() < 7:
+                        break
+                    try:
+                        packs[name] = pack(client, name, snap['commit'], snap['entries'], keywords)
+                        new_pack_count += 1
+                        wave_new += 1
+                    except BudgetExhausted:
+                        break
+                    except SourceError:
+                        warnings.append({'source': name, 'warning': 'context_pack_unavailable'})
+                if name in packs:
+                    state[name]['context_pack'] = packs[name]
     snapshots.sort(key=lambda s: s['source'])
     channels = route(snapshots, profiles)
-    private_routes = route(snapshots, private_profiles) if private_profiles else {}
-    by_name = {s['source']: s for s in snapshots}
-    ranked = {}
-    for records in [*channels.values(), *private_routes.values()]:
-        for item in records:
-            if item['status'] == 'candidate':
-                value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
-                ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
-    packs, new_pack_count = {}, 0
-    for name in context_plan(ranked, snapshots, pack_limit):
-        snap = by_name[name]
-        existing = previous.get(name, {}).get('context_pack')
-        keywords = sorted({k for p in [*profiles, *private_profiles]
-                           if p['id'] in associations[name] or name in previous
-                           for k in [*p['keywords'], *(k for pillar in p.get('pillars', []) for k in pillar['keywords'])]})
-        if '__exploration' in associations[name]:
-            keywords = sorted(set(keywords) | {k for spec in MECHANISMS.values() for k in spec['terms']})
-        if (existing and existing.get('commit') == snap['commit']
-                and existing.get('format_version') == PACK_VERSION
-                and existing.get('selection_keywords') == keywords):
-            packs[name] = existing
-        else:
-            try:
-                packs[name] = pack(client, name, snap['commit'], snap['entries'], keywords)
-                new_pack_count += 1
-            except SourceError:
-                warnings.append({'source': name, 'warning': 'context_pack_unavailable'})
-        if name in packs:
-            state[name]['context_pack'] = packs[name]
     stats = {'discovered': len(associations), 'accumulated_sources': len(state),
              'skipped_empty': skipped_count, 'cooldown_sources': len(cooling), 'analyzed': len(snapshots), 'changed_or_new': changed_count,
-             'unchanged_tree_reused': reused_count, 'deferred_by_budget': max(0, len(associations)-len(names)),
+             'unchanged_tree_reused': reused_count, 'deferred_by_budget': max(0, len(associations)-len(attempted)) + len(quota_deferred),
              'exploratory_analyzed': sum(s['source'] in exploratory for s in snapshots),
              'packs': len(packs), 'new_context_packs': new_pack_count, 'sampled_sources': sum(not s.get('tree_evidence_complete', True) for s in snapshots),
              'failures': len(errors), 'warnings': len(warnings),
+             'effective_api_budget': getattr(client, 'limit', None),
+             'core_api_requests': getattr(client, 'core_calls', None),
+             'search_api_requests': getattr(client, 'search_calls', None),
+             'api_budget_remaining': int(remaining()) if remaining() != float('inf') else None,
              'complete': not errors, 'api_requests': client.calls if type(getattr(client, 'calls', None)) is int else None}
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,
               'failures': errors, 'warnings': warnings}
@@ -275,6 +315,7 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
             raise ValueError('Invalid collection run identifier')
         files['data/runs/' + now.strftime('%Y-%m-%d/') + run_id + '-' + attempt + '.json'] = {
             'observed_at': now.isoformat(), 'stats': report['stats'],
+            'discovered_sources': sorted(state),
             'sources': [{'source': snap['source'], 'commit': snap['commit'],
                          'archive_path': snap['archive_path']} for snap in snapshots],
             'failures': report.get('failures', []), 'warnings': report.get('warnings', []),
@@ -282,6 +323,15 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
 
     for profile_id, records in routes.items():
         files['data/profiles/' + profile_id + '/candidates.json'] = records
+    if archive:
+        # Source archives contain complete collected excerpts. Avoid repeating
+        # the same texts in a growing catalog that must fit one JSON blob.
+        catalog = {k: v for k, v in report.items() if k != 'context_packs'}
+        catalog['schema_version'] = 3
+        catalog['context_pack_references'] = {name: state[name]['archive_path']
+                                              for name in report.get('context_packs', {})}
+        files['data/catalog.json'] = catalog
+        return save_outputs(vault, files)
     return vault.save(files)
 
 
@@ -289,10 +339,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--catalog', default='catalog.json')
     parser.add_argument('--out', required=True)
-    parser.add_argument('--max-repos', type=int, default=120, choices=range(1, 121))
-    parser.add_argument('--pack-limit', type=int, default=24, choices=range(0, 25))
-    parser.add_argument('--api-budget', type=int, default=800, choices=range(1, 801))
-    parser.add_argument('--search-size', type=int, default=20, choices=range(1, 31))
+    parser.add_argument('--max-repos', type=int, default=500, choices=range(1, 501))
+    parser.add_argument('--pack-limit', type=int, default=96, choices=range(0, 97))
+    parser.add_argument('--api-budget', type=int, default=1000, choices=range(1, 1001))
+    parser.add_argument('--search-size', type=int, default=100, choices=range(1, 101))
     parser.add_argument('--require-storage', action='store_true')
     args = parser.parse_args()
     stage = 'configuration'
@@ -315,6 +365,10 @@ def main():
         stage = 'public_discovery'
         client = BudgetGitHub(os.getenv('GH_TOKEN', ''), limit=args.api_budget)
         client.fit_available_quota()
+        if client.limit - client.core_calls < 4:
+            print(json.dumps({'status': 'waiting_for_quota', 'storage': 'unchanged',
+                              'core_quota_remaining': client.limit-client.core_calls}))
+            return int(args.require_storage and not vault)
         search_page = dt.datetime.now(dt.timezone.utc).hour % 5 + 1
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
                                           routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page)

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import collection as c
 import harvest as h
-from radar import SourceError, SourceHTTP
+from radar import SourceError, SourceHTTP, BudgetExhausted
 from test_harvest import FakeAPI, PROFILE
 
 
@@ -147,11 +147,11 @@ class CollectionTests(unittest.TestCase):
             with self.assertRaises(SourceError): client.get('/repos/sample/source')
         self.assertEqual(client.calls, 2)
 
-    def test_available_quota_reserves_headroom_and_search_exhaustion_stops(self):
+    def test_available_quota_is_fully_available_and_search_exhaustion_stops(self):
         client = h.BudgetGitHub(limit=800)
         with patch.object(client, 'get', return_value={'resources': {'core': {'remaining': 120}, 'search': {'remaining': 0}}}):
             client.fit_available_quota()
-        self.assertEqual(client.limit, 70)
+        self.assertEqual(client.limit, 120)
         with self.assertRaises(SourceError): client.reserve('/search/repositories')
         self.assertEqual(client.calls, 0)
 
@@ -168,6 +168,9 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(len(manifests), 1)
         self.assertEqual(manifests[0]['sources'][0]['archive_path'], c.archive_path(snapshots[0]))
         self.assertIn('data/collection-metrics.json', files)
+        self.assertEqual(files['data/catalog.json']['schema_version'],3)
+        self.assertEqual(set(files['data/catalog.json']['context_pack_references']),set(report['context_packs']))
+        self.assertNotIn('context_packs',files['data/catalog.json'])
 
     def test_context_capacity_prioritizes_sources_without_a_pack(self):
         api = FakeAPI()
@@ -199,6 +202,84 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(report['stats']['packs'], 24)
         self.assertEqual(report['stats']['archives_written'], 120)
         self.assertEqual(len(store.batches), 7)
+
+    def test_quota_ends_normally_with_backlog_and_no_partial_pack(self):
+        class Metered:
+            def __init__(self): self.api=FakeAPI(); self.calls=0; self.limit=80
+            def spend(self):
+                if self.calls >= self.limit: raise BudgetExhausted('API request budget exhausted')
+                self.calls += 1
+            def public_repo(self, name): self.spend(); return self.api.public_repo(name)
+            def get(self, path, params=None): self.spend(); return self.api.get(path, params)
+            def file(self, name, path, commit): self.spend(); return self.api.file(name,path,commit)
+        client=Metered()
+        catalog={'profiles':[{**PROFILE,'id':f'channel-{i}',
+                  'seeds':[f'sample/source-{i}-{j}' for j in range(10)]} for i in range(6)]}
+        report, state, snapshots=h.harvest(client,catalog,max_repos=60,pack_limit=96)
+        self.assertEqual(client.calls,80)
+        self.assertEqual(report['stats']['api_budget_remaining'],0)
+        self.assertEqual(report['failures'],[])
+        self.assertGreater(report['stats']['deferred_by_budget'],0)
+        self.assertEqual(len(state),60)
+        self.assertGreater(report['stats']['new_context_packs'],0)
+        self.assertEqual(len(report['context_packs']),report['stats']['new_context_packs'])
+        for pack in report['context_packs'].values():
+            self.assertFalse(pack['skipped'])
+
+    def test_context_pack_propagates_quota_instead_of_saving_empty_evidence(self):
+        import context_pack
+        api=FakeAPI()
+        snap,_=h.analyze(api,'sample/source',{})
+        with patch.object(api,'file',side_effect=BudgetExhausted('API request budget exhausted')):
+            with self.assertRaises(BudgetExhausted):
+                context_pack.pack(api,snap['source'],snap['commit'],snap['entries'],['terminal'])
+
+    def test_large_outputs_advance_cache_and_manifest_last(self):
+        class Store:
+            def __init__(self): self.batches=[]
+            def save(self,files):
+                self.batches.append(files)
+                self_size=sum(len(json.dumps(v).encode()) for v in files.values())
+                if self_size>5_000_000: raise AssertionError('storage budget')
+        store=Store()
+        files={'data/catalog.json':{'text':'x'*3_000_000},
+               'data/profiles/example/candidates.json':{'text':'x'*3_000_000},
+               'data/harvest-state.json':{'text':'x'*1_000_000},
+               'data/runs/2026-12-23/1-1.json':{'saved':True}}
+        self.assertEqual(c.save_outputs(store,files),4)
+        self.assertGreater(len(store.batches),1)
+        self.assertIn('data/harvest-state.json',store.batches[-1])
+        self.assertIn('data/runs/2026-12-23/1-1.json',store.batches[-1])
+        self.assertNotIn('data/harvest-state.json',store.batches[0])
+
+    def test_search_and_core_quotas_are_metered_independently(self):
+        client=h.BudgetGitHub(limit=2)
+        client.search_remaining=1
+        client.reserve('/search/repositories')
+        client.reserve('/repos/sample/one')
+        client.reserve('/repos/sample/two')
+        self.assertEqual(client.calls,3)
+        self.assertEqual(client.core_calls,2)
+        self.assertEqual(client.search_calls,1)
+        with self.assertRaises(BudgetExhausted): client.reserve('/repos/sample/three')
+        with self.assertRaises(SourceError): client.reserve('/search/repositories')
+
+    def test_empty_quota_leaves_private_outputs_unchanged(self):
+        import tempfile
+        from pathlib import Path
+        import io
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as folder:
+            config=Path(folder)/'catalog.json'
+            config.write_text(json.dumps({'profiles':[PROFILE]}))
+            def fit(client): client.limit=0; client.core_calls=0
+            with patch.dict('os.environ', {'VAULT_REPOSITORY':'', 'VAULT_TOKEN':''}), \
+                 patch('sys.argv',['harvest.py','--catalog',str(config),'--out',str(Path(folder)/'out')]), \
+                 patch.object(h.BudgetGitHub,'fit_available_quota',fit), \
+                 patch.object(h,'harvest') as collect, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(h.main(),0)
+                collect.assert_not_called()
+                self.assertEqual(json.loads(output.getvalue())['storage'],'unchanged')
 
 
 if __name__ == '__main__':

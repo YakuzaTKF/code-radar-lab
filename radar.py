@@ -23,6 +23,10 @@ class SourceError(Exception):
     pass
 
 
+class BudgetExhausted(SourceError):
+    pass
+
+
 class SourceHTTP(SourceError):
     def __init__(self, host, status):
         self.status = status
