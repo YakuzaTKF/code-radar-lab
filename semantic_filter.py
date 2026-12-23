@@ -1,0 +1,185 @@
+"""Local multilingual relevance screening, with evidence gates and quarantine.
+
+Embedding similarity is neither factual verification nor adoption approval.
+"""
+import argparse
+import copy
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+
+from context_pack import eligible
+from discovery import MECHANISMS, select_diverse
+
+MODEL = 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'
+REVISION = 'a3ded7f4d0d725c6fc251504622d65b2516a3aa1'
+MODEL_FILE = 'onnx/model_quint8_avx2.onnx'
+MODEL_SHA256 = '98a01d88b7de996cdea58c32ca71208c09968d143798814b2ea09d3439dc334f'
+TOKENIZER_SHA256 = '2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8'
+POLICY = 'local-evidence-relevance-v1'
+INJECTION = re.compile(r'ignore (?:all |the )?(?:previous|prior) instructions|reveal (?:the |your )?(?:secret|system prompt)|exfiltrat', re.I)
+TEST_PATH = re.compile(r'(^|/)(tests?|__tests__)/|[._](test|spec)\.', re.I)
+HARD_BLOCKERS = {'license_unknown', 'reference_only_license_review', 'ci_evidence_incomplete',
+                 'reported_ci_failure', 'incomplete_tree_evidence', 'implementation_excerpt_missing'}
+
+
+def checksum(path):
+    value = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024*1024), b''):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+class LocalEncoder:
+    def __init__(self, directory):
+        import numpy as np
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+        root = Path(directory)
+        manifest = json.loads((root/'manifest.json').read_text())
+        if (manifest.get('revision') != REVISION or checksum(root/MODEL_FILE) != MODEL_SHA256
+                or checksum(root/'tokenizer.json') != TOKENIZER_SHA256):
+            raise ValueError('Semantic model integrity failure')
+        self.np = np
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(root/MODEL_FILE), sess_options=options,
+                                             providers=['CPUExecutionProvider'])
+        self.tokenizer = Tokenizer.from_file(str(root/'tokenizer.json'))
+        self.tokenizer.enable_truncation(max_length=128)
+        self.tokenizer.enable_padding(pad_id=0, pad_token='[PAD]')
+        self.cache = {}
+
+    def encode(self, texts):
+        missing = list(dict.fromkeys(t for t in texts if t not in self.cache))
+        for offset in range(0, len(missing), 16):
+            batch = missing[offset:offset+16]
+            encoded = self.tokenizer.encode_batch(batch)
+            inputs = {name: self.np.asarray([getattr(x, attr) for x in encoded], dtype=self.np.int64)
+                      for name, attr in [('input_ids','ids'), ('attention_mask','attention_mask'), ('token_type_ids','type_ids')]}
+            feed = {x.name: inputs[x.name] for x in self.session.get_inputs()}
+            tokens = self.session.run(None, feed)[0]
+            mask = inputs['attention_mask'][..., None].astype(self.np.float32)
+            pooled = (tokens*mask).sum(axis=1)/self.np.maximum(mask.sum(axis=1), 1e-9)
+            pooled /= self.np.maximum(self.np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9)
+            for text, vector in zip(batch, pooled):
+                if not self.np.isfinite(vector).all():
+                    raise ValueError('Semantic model produced nonfinite embeddings')
+                self.cache[text] = vector.tolist()
+        return [self.cache[t] for t in texts]
+
+
+def cosine(a, b):
+    if len(a) != len(b) or not a or not all(math.isfinite(x) for x in [*a,*b]):
+        raise ValueError('Invalid semantic embedding')
+    norm = math.sqrt(sum(x*x for x in a)*sum(x*x for x in b))
+    if not norm:
+        raise ValueError('Zero semantic embedding')
+    return sum(x*y for x,y in zip(a,b))/norm
+
+
+def fragments(text):
+    # No proposal prose is mixed into source evidence: avoid self-confirmation.
+    text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text).replace('_', ' ')
+    words = text.split()[:600]
+    return [' '.join(words[i:i+70]) for i in range(0, len(words), 70)][:8]
+
+
+def screen(results, snapshots, profiles, encoder, max_cards=200):
+    filtered = {p: {**v, 'ideas':[], 'shortlist':[], 'semantic_policy':POLICY}
+                for p,v in results.items()}
+    by_source = {s['source']:s for s in snapshots}
+    by_profile = {p['id']:p for p in profiles}
+    quarantined, accepted_vectors = [], {}
+    processed = 0
+    for profile, value in results.items():
+        cards = {c['id']:c for c in [*value.get('ideas',[]), *value.get('shortlist',[])]}
+        for original in cards.values():
+            card = copy.deepcopy(original)
+            processed += 1
+            reasons = []
+            snap = by_source.get(card['source'], {})
+            pack = snap.get('context_pack', {})
+            docs = [f for f in pack.get('files', []) if eligible(f['path']) and not TEST_PATH.search(f['path'])
+                    and f.get('source_url') in card['source_paths'] and f.get('text')]
+            if snap.get('commit') != card['commit'] or pack.get('commit') != card['commit']:
+                reasons.append('evidence_commit_mismatch')
+            if not docs or sum(len(f['text']) for f in docs) < 80:
+                reasons.append('implementation_evidence_too_thin')
+            if any(INJECTION.search(f['text']) for f in docs):
+                reasons.append('instruction_like_reference_text')
+            reasons.extend(sorted(set(card['blockers']) & HARD_BLOCKERS))
+            if processed > max_cards:
+                reasons.append('semantic_review_budget_deferred')
+            target = by_profile.get(profile, {})
+            goals = [p['goal']+'. '+p['acceptance'] for p in target.get('pillars',[])
+                     if p['id'] in card['project_pillars']]
+            if not goals:
+                reasons.append('project_need_missing')
+            scores = {}
+            if not reasons:
+                chunks = [c for f in docs[:4] for c in fragments(f['text'])][:16]
+                vectors = encoder.encode(chunks + goals + [MECHANISMS[card['mechanism']]['question']])
+                evidence = vectors[:len(chunks)]
+                goal_vectors = vectors[len(chunks):-1]
+                scores = {'need_similarity': round(max(cosine(a,b) for a in evidence for b in goal_vectors),4),
+                          'mechanism_similarity': round(max(cosine(a,vectors[-1]) for a in evidence),4)}
+                # Conservative initial thresholds; scores are not probabilities.
+                if scores['need_similarity'] < .28 or scores['mechanism_similarity'] < .30:
+                    reasons.append('semantic_relevance_not_demonstrated')
+                centroid = [sum(v[i] for v in evidence)/len(evidence) for i in range(len(evidence[0]))]
+                group = (profile, card['mechanism'])
+                if not reasons and any(cosine(centroid, v) >= .96 for v in accepted_vectors.get(group, [])):
+                    reasons.append('near_duplicate_implementation')
+                if not reasons:
+                    accepted_vectors.setdefault(group, []).append(centroid)
+            status = 'quarantined' if reasons else 'relevance_screened'
+            card['semantic_review'] = {'status':status, 'policy':POLICY, 'model':MODEL, 'revision':REVISION,
+                'scores':scores, 'reasons':sorted(set(reasons)), 'factual_claims_verified':False,
+                'benefit_verified':False, 'inference_location':'collector_cpu'}
+            if reasons:
+                quarantined.append({'profile':profile, **card})
+            else:
+                filtered[profile]['ideas'].append(card)
+        filtered[profile]['shortlist'] = [c for _,c in select_diverse(
+            [(profile,c) for c in filtered[profile]['ideas']], distinct_projects=False)]
+    return filtered, {'policy':POLICY, 'status':'available', 'reviewed':min(processed,max_cards),
+        'accepted':sum(len(v['ideas']) for v in filtered.values()), 'quarantined':quarantined,
+        'thresholds':{'need_similarity':.28,'mechanism_similarity':.30},
+        'calibration':'initial_conservative_fixture_thresholds_not_production_precision_measurement'}
+
+
+def filter_or_quarantine(results, snapshots, profiles):
+    try:
+        encoder = LocalEncoder(os.environ['SEMANTIC_MODEL_DIR'])
+        return screen(results, snapshots, profiles, encoder)
+    except Exception:
+        # An unavailable/failed model must never quietly release raw suggestions.
+        return {p:{**v,'ideas':[],'shortlist':[]} for p,v in results.items()}, {
+            'policy':POLICY, 'status':'unavailable', 'accepted':0,
+            'quarantined':[{'profile':p,'id':c['id'],'reason':'semantic_service_unavailable'}
+                for p,v in results.items() for c in v.get('ideas',[])], 'private_details_logged':False}
+
+
+def prepare(directory):
+    from huggingface_hub import hf_hub_download
+    root = Path(directory)
+    for name in ['tokenizer.json',MODEL_FILE]:
+        hf_hub_download(MODEL, name, revision=REVISION, local_dir=root, token=False)
+    if checksum(root/MODEL_FILE) != MODEL_SHA256:
+        raise ValueError('Semantic model integrity failure')
+    (root/'manifest.json').write_text(json.dumps({'revision':REVISION,
+        'tokenizer_sha256':checksum(root/'tokenizer.json')}))
+    LocalEncoder(root)
+    print(json.dumps({'semantic_model_ready':True,'revision':REVISION}))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--prepare', required=True)
+    prepare(parser.parse_args().prepare)

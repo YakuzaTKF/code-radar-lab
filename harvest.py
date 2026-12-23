@@ -321,14 +321,23 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
-    if archive:
-        files['data/collection-metrics.json'] = collection_metrics(metrics, report['stats'], len(state))
     routes = route(snapshots, profiles)
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
     ideas = opportunities(profiles, snapshots, routes, memory=memory, leads=leads)
+    semantic_ok = True
+    if knowledge_context is not None:
+        from semantic_filter import filter_or_quarantine
+        files['data/research-opportunities-raw.json'] = ideas
+        ideas, review = filter_or_quarantine(ideas, snapshots, profiles)
+        files['data/semantic-review.json'] = review
+        semantic_ok = review['status'] == 'available'
+        report['stats']['semantic_filter_available'] = semantic_ok
+        report['stats']['semantic_accepted'] = review['accepted']
+        report['stats']['semantic_quarantined'] = len(review['quarantined'])
     files['data/research-opportunities.json'] = ideas
     files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
     if archive:
+        files['data/collection-metrics.json'] = collection_metrics(metrics, report['stats'], len(state))
         now = dt.datetime.now(dt.timezone.utc)
         run_id = os.getenv('GITHUB_RUN_ID', now.strftime('%H%M%S%f'))
         attempt = os.getenv('GITHUB_RUN_ATTEMPT', '1')
@@ -359,7 +368,7 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
             old_graph, expected_active, *options = knowledge_context
             paused = bool(options and options[0])
             report['stats']['knowledge_learning_paused'] = paused
-            if not paused:
+            if not paused and semantic_ok:
                 candidate = build_knowledge(old_graph, profiles, ideas, snapshots, memory or [])
                 KnowledgeStore(vault).publish(candidate, expected_active)
                 report['stats']['knowledge_generation_saved'] = True
@@ -440,14 +449,15 @@ def main():
             persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
                     previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context)
             storage = 'saved_privately'
-            heartbeat('saved' if report['stats']['complete'] else 'failed')
+            heartbeat('saved' if report['stats']['complete'] and report['stats'].get('semantic_filter_available', True) else 'failed')
         # The only normal public log output: aggregate counts, never private identities.
         summary = {**report['stats'], 'storage': storage}
         print(json.dumps(summary, sort_keys=True))
         if summary_path := os.getenv('GITHUB_STEP_SUMMARY'):
             Path(summary_path).write_text('Collector aggregate counts (no source content or private profiles):\n\n```json\n'
                                           + json.dumps(summary, indent=2) + '\n```\n')
-        return int(not report['stats']['complete'] or (args.require_storage and not vault))
+        return int(not report['stats']['complete'] or not report['stats'].get('semantic_filter_available', True)
+                   or (args.require_storage and not vault))
     except (SourceError, ValueError, OSError, KeyError, TypeError) as error:
         # Only allowlisted codes and stages are public. Never stringify private
         # exceptions, HTTP bodies, request paths, filenames or credentials.

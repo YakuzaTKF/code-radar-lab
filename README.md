@@ -153,3 +153,48 @@ Isso evita repetir a contaminação na rodada seguinte. O monitor sinaliza a pau
 Depois de corrigir a causa, `resume --expected-active ID_ATUAL` libera novas gerações;
 a operação também está disponível no workflow manual. Aprovar um checkpoint não
 retira essa pausa. A coleta usa as decisões do checkpoint durante a pausa.
+
+## Filtro de relevância semântica e quarentena
+
+A promoção de sugestões usa agora embeddings multilíngues locais, com
+[paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2),
+revisão `a3ded7f4d0d725c6fc251504622d65b2516a3aa1`, licença Apache-2.0.
+A inferência usa ONNX quantizado em CPU e tokenização/mean pooling conforme o modelo.
+Pesos e tokenizer são conferidos por SHA-256 antes de carregar. Não se baixa código
+Python do modelo, não se executa código minerado, não há API de IA paga e os textos
+privados não são enviados ao Hugging Face: só os arquivos públicos do modelo são
+baixados. O cache de Actions contém exclusivamente esses arquivos públicos.
+
+O filtro compara trechos reais de implementação com os objetivos/critérios do pilar
+e com a pergunta do mecanismo. O texto da sugestão gerada não é usado como evidência
+para pontuar a própria sugestão. Commit incompatível, código insuficiente, falta de
+CI/licença, restrição a referência e texto com instruções suspeitas impedem promoção.
+Implementações quase idênticas na mesma frente são sinalizadas como repetição.
+Os limiares iniciais são 0,28 para necessidade e 0,30 para mecanismo; são parâmetros
+conservadores experimentais, **não probabilidades nem precisão medida em produção**.
+Similaridade não demonstra causalidade, correção, ausência de vulnerabilidades ou
+benefício; continua necessária revisão semântica crítica e teste de aceite real.
+
+O material bruto continua preservado. `data/research-opportunities-raw.json` mantém
+as propostas antes da triagem e `data/semantic-review.json` registra pontuações e
+motivos de quarentena. A saída curta e os novos experimentos recebem apenas ideias
+triadas. Hipóteses antigas sem triagem ficam rotuladas como em quarentena na geração
+seguinte; consumidores do grafo devem ignorá-las para recomendar ações. O filtro
+pode produzir zero sugestões e pode gerar falsos negativos. Até 200 cartões são
+triados por rodada; excedentes ficam adiados em quarentena, sem aprovação implícita.
+
+Se o modelo falhar, a coleta continua salvando os dados públicos no acervo privado,
+mas não libera sugestões brutas nem promove uma nova memória. A rodada termina com
+falha visível e o watchdog sinaliza indisponibilidade. O preparo do modelo ocorre
+sem as credenciais do acervo; os testes offline seguem usando apenas a biblioteca
+padrão. O teste bilíngue com o modelo real verifica três distinções conhecidas e não
+é um benchmark de utilidade das descobertas.
+
+O armazenamento tenta novamente apenas leituras com falhas transitórias. Escritas
+com resposta perdida são reconciliadas pela identidade exata do commit, sem repetir
+o PATCH ou forçar histórico. Falha de rede é distinta de integridade: indisponibilidade
+não dispara rollback. O ponteiro ativo tem uma cópia de recuperação atualizada na
+mesma transação; corrupção só do ponteiro pode ser reparada com pausa de aprendizado.
+O ensaio de recuperação também confere uma amostra de evidência comprimida, seu
+hash, fonte e commit na revisão preservada. Não é uma auditoria integral do acervo,
+nem uma cópia externa independente do GitHub.

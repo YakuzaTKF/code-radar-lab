@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 from radar import REPO, NoRedirect, SourceError, MAX_RESPONSE
@@ -29,17 +30,26 @@ class Vault:
             headers={'Authorization': 'Bearer ' + self.token, 'Accept': 'application/vnd.github+json',
                      'User-Agent': 'code-radar-lab', 'X-GitHub-Api-Version': '2022-11-28',
                      'Content-Type': 'application/json'})
-        try:
-            with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
-                content = response.read(MAX_RESPONSE + 1)
-            if len(content) > MAX_RESPONSE:
-                raise SourceError('Storage response exceeds limit')
-            return json.loads(content)
-        except urllib.error.HTTPError as error:
-            # 404 is recognized only by optional reads, not writes.
-            raise StorageHTTP(error.code) from None
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            raise SourceError('Storage request failed') from None
+        for attempt in range(3):
+            try:
+                with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+                    content = response.read(MAX_RESPONSE + 1)
+                if len(content) > MAX_RESPONSE:
+                    raise SourceError('Storage response exceeds limit')
+                return json.loads(content)
+            except urllib.error.HTTPError as error:
+                # Retry only reads. Never blindly replay an ambiguous write.
+                if method == 'GET' and error.code in (429,500,502,503,504) and attempt < 2:
+                    delay = error.headers.get('Retry-After', str(attempt+1)) if error.headers else str(attempt+1)
+                    if delay.isdigit() and int(delay) <= 10:
+                        time.sleep(int(delay))
+                        continue
+                raise StorageHTTP(error.code) from None
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                if method == 'GET' and attempt < 2:
+                    time.sleep(attempt+1)
+                    continue
+                raise SourceError('Storage request failed') from None
 
     def revision(self):
         return self.call('GET', self.prefix + '/git/ref/heads/' + self.branch)['object']['sha']
@@ -99,7 +109,15 @@ class Vault:
         tree = self.call('POST', self.prefix + '/git/trees', {'base_tree': base, 'tree': elements})['sha']
         commit = self.call('POST', self.prefix + '/git/commits', {
             'message': 'chore: update private research catalog', 'tree': tree, 'parents': [head]})['sha']
-        self.call('PATCH', self.prefix + '/git/refs/heads/' + self.branch, {'sha': commit, 'force': False})
+        try:
+            self.call('PATCH', self.prefix + '/git/refs/heads/' + self.branch, {'sha': commit, 'force': False})
+        except SourceError as error:
+            if isinstance(error, StorageHTTP) and error.status not in (429,500,502,503,504):
+                raise
+            # A lost response may follow a successful ref update. Reconcile by
+            # exact commit identity, without replaying or forcing the write.
+            if self.revision() != commit:
+                raise
         self.last_saved_revision = commit
         return len(files)
 
