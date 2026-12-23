@@ -1,11 +1,19 @@
-# Execução privada
+# Armazém privado
 
-Mantenha o orquestrador e a configuração em um repositório privado independente. O coletor público não precisa conhecer o nome desse repositório nem os destinos.
+O motor da coleta diária roda no repositório público. O armazém privado recebe JSON pela API do GitHub e não precisa executar Actions. Isso mantém código reutilizável público e configuração/resultados reservados.
 
-O workflow privado deve verificar `github.event.repository.private`, usar uma versão do coletor fixada pelo SHA completo, executar testes e só então coletar. Use `GITHUB_TOKEN` com leitura para consultar fontes públicas; conceda escrita apenas ao passo/job responsável por salvar resultados no próprio armazém. Não conceda tokens dos consumidores ao coletor.
+No armazém, mantenha `profiles.json`, com 1 a 20 perfis. Cada perfil usa um `id` genérico, palavras-chave, fontes explícitas opcionais e a referência do consumidor, se desejado. Não envie esses valores para o catálogo público.
 
-Agendamento sugerido: uma rodada diária. O manifest informa falhas e resultados parciais. Persistir `data/` no próprio Git privado evita depender da expiração de artifacts. Guarde decisões de aceite/rejeição em `decisions/`, separado da saída gerada. Uma futura integração deve ler apenas decisões aprovadas e criar propostas revisáveis no consumidor correspondente.
+A coleta pública é ampla e genérica. As consultas privadas dos perfis não são executadas no workflow público; o roteamento privado aplica palavras-chave e fontes ao conjunto descoberto. Para ampliar a descoberta sem expor interesses de um consumidor específico, adicione assuntos genéricos ao catálogo público.
 
-Para cada perfil, registre localmente `id`, `target_repository`, `keywords`, `queries`, `seeds` e `allowed_licenses`. O campo `target_repository` documenta o vínculo, mas o coletor não consulta nem escreve nesse destino. Perfil novo exige nova configuração privada; exemplos públicos usam somente nomes fictícios.
+Saídas:
 
-Não habilite coleta social em jobs de forks ou no repositório público. O adaptador X é opt-in; a API pode cobrar e aplicar limites próprios. Use secrets do armazém, nunca variáveis públicas, e limite gastos no painel do provedor. Configure consultas por assunto e/ou por `conversation_id`.
+- `data/catalog.json`: análise por assunto, falhas, avisos e contextos por fonte.
+- `data/harvest-state.json`: snapshots e contextos para reaproveitamento na próxima rodada.
+- `data/profiles/<id>/candidates.json`: fila separada do consumidor correspondente.
+
+Decisões e adaptações continuam em `decisions/` e `bundles/`; o coletor não altera esses diretórios nem os repositórios consumidores. Um contexto não é uma aprovação de integração.
+
+Configure o token com acesso apenas ao armazém e Contents: read/write, com validade limitada. A consulta de fontes usa o token padrão do workflow, separado. O cliente de armazenamento rejeita destino público e caminhos fora de `data/*.json`, preserva outros arquivos e rejeita atualização concorrente em vez de forçar o histórico.
+
+Os logs públicos mostram contagens e o resultado da persistência. Nenhum artifact é enviado. Não adicione passos de debug que imprimam variáveis, dados do armazém, respostas HTTP ou tokens. O branch padrão contém código com acesso à credencial: revise mudanças antes de executá-las.

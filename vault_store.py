@@ -1,0 +1,95 @@
+"""Atomic JSON persistence to a private GitHub repository; never logs destinations."""
+import base64
+import json
+import re
+import urllib.error
+import urllib.request
+from radar import REPO, NoRedirect, SourceError, MAX_RESPONSE
+
+
+class Vault:
+    def __init__(self, repository, token):
+        if not REPO.fullmatch(repository) or not token:
+            raise SourceError('Private storage credentials are incomplete')
+        self.prefix = '/repos/' + repository
+        self.token = token
+        self.metadata = self.call('GET', self.prefix)
+        if self.metadata.get('private') is not True:
+            raise SourceError('Storage must be private')
+        self.branch = self.metadata['default_branch']
+        if not re.fullmatch(r'[A-Za-z0-9_./-]+', self.branch):
+            raise SourceError('Unsupported storage branch')
+
+    def call(self, method, path, body=None):
+        # Dedicated storage API. Remote source content never controls this host.
+        if not path.startswith(self.prefix + '/') and path != self.prefix:
+            raise SourceError('Storage path rejected')
+        raw = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request('https://api.github.com' + path, data=raw, method=method,
+            headers={'Authorization': 'Bearer ' + self.token, 'Accept': 'application/vnd.github+json',
+                     'User-Agent': 'code-radar-lab', 'X-GitHub-Api-Version': '2022-11-28',
+                     'Content-Type': 'application/json'})
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+                content = response.read(MAX_RESPONSE + 1)
+            if len(content) > MAX_RESPONSE:
+                raise SourceError('Storage response exceeds limit')
+            return json.loads(content)
+        except urllib.error.HTTPError as error:
+            # 404 is recognized only by optional reads, not writes.
+            raise StorageHTTP(error.code) from None
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            raise SourceError('Storage request failed') from None
+
+    def read(self, path, default=None):
+        from urllib.parse import quote
+        self._data_path(path, readable=True)
+        try:
+            result = self.call('GET', self.prefix + '/contents/' + path + '?ref=' + quote(self.branch, safe=''))
+        except StorageHTTP as error:
+            if error.status == 404:
+                return default
+            raise
+        if result.get('encoding') != 'base64' or result.get('size', 0) > 5_000_000:
+            raise SourceError('Storage input exceeds format limits')
+        try:
+            return json.loads(base64.b64decode(result['content']))
+        except (ValueError, KeyError):
+            raise SourceError('Storage input is invalid') from None
+
+    @staticmethod
+    def _data_path(path, readable=False):
+        from radar import safe_source_path
+        safe_source_path(path)
+        if readable and path == 'profiles.json':
+            return
+        if not path.startswith('data/') or not path.endswith('.json'):
+            raise SourceError('Storage write path rejected')
+
+    def save(self, files):
+        if not files or len(files) > 35:
+            raise SourceError('Storage file budget exceeded')
+        elements = []
+        total = 0
+        for path, value in sorted(files.items()):
+            self._data_path(path)
+            content = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n'
+            total += len(content.encode())
+            elements.append({'path': path, 'mode': '100644', 'type': 'blob', 'content': content})
+        if total > 5_000_000:
+            raise SourceError('Storage byte budget exceeded')
+        # Build a child of the observed head. A concurrent writer causes a rejected
+        # non-fast-forward ref update, rather than overwriting their changes.
+        head = self.call('GET', self.prefix + '/git/ref/heads/' + self.branch)['object']['sha']
+        base = self.call('GET', self.prefix + '/git/commits/' + head)['tree']['sha']
+        tree = self.call('POST', self.prefix + '/git/trees', {'base_tree': base, 'tree': elements})['sha']
+        commit = self.call('POST', self.prefix + '/git/commits', {
+            'message': 'chore: update private research catalog', 'tree': tree, 'parents': [head]})['sha']
+        self.call('PATCH', self.prefix + '/git/refs/heads/' + self.branch, {'sha': commit, 'force': False})
+        return len(files)
+
+
+class StorageHTTP(SourceError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f'Private storage HTTP {status}')

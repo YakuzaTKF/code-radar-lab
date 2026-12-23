@@ -1,0 +1,34 @@
+{
+  "profiles": [
+    {
+      "id": "mining-context",
+      "keywords": ["repository", "ingest", "pack", "collect", "file", "git"],
+      "seeds": ["yamadashy/repomix", "coderamp-labs/gitingest", "ishepard/pydriller", "chaoss/grimoirelab-perceval", "ossf/scorecard"],
+      "queries": ["repository mining stars:>=50", "code context ingest stars:>=50"]
+    },
+    {
+      "id": "agents-memory",
+      "keywords": ["agent", "mcp", "memory", "terminal", "sandbox"],
+      "seeds": ["y5ez3g/facadecode", "mem0ai/mem0", "e2b-dev/E2B", "openinterpreter/openinterpreter"],
+      "queries": ["topic:agent-collaboration stars:>=100"]
+    },
+    {
+      "id": "browser-desktop",
+      "keywords": ["browser", "windows", "playwright", "accessibility", "automation"],
+      "seeds": ["microsoft/playwright-mcp", "CursorTouch/Windows-MCP"],
+      "queries": ["windows mcp automation stars:>=100", "browser automation accessibility stars:>=100"]
+    },
+    {
+      "id": "media-pipelines",
+      "keywords": ["video", "ffmpeg", "audio", "queue", "metadata"],
+      "seeds": [],
+      "queries": ["ffmpeg video processing language:Python stars:>=100", "video metadata validation stars:>=50"]
+    },
+    {
+      "id": "web-quality",
+      "keywords": ["react", "form", "validation", "dashboard", "accessibility"],
+      "seeds": [],
+      "queries": ["react form validation accessibility stars:>=100", "react analytics dashboard license:mit stars:>=100"]
+    }
+  ]
+}
