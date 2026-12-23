@@ -175,5 +175,13 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(result['causal_benefit_verified'])
         with self.assertRaises(ValueError):paired_outcomes([{**event,'assisted_ms':float('nan')}])
 
+    def test_changed_source_commit_requires_new_evaluation_labels(self):
+        idx=index();idx['cards'][0]['observed_at']=dt.datetime.now(dt.timezone.utc).isoformat()
+        case={'id':'old-label','request':request(),'expected_ids':['a'*20],'expected_commits':{'a'*20:'b'*40}}
+        result=evaluate(idx,[case])
+        self.assertEqual(result['label_revision_mismatch_cases'],1)
+        self.assertIsNone(result['mean_recall_at_k'])
+        self.assertEqual(result['corpus_digest'],digest(idx))
+
 
 if __name__=='__main__':unittest.main()

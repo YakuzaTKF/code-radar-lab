@@ -3,7 +3,7 @@ import argparse
 import json
 import time
 from pathlib import Path
-from research_library import retrieve
+from research_library import retrieve, digest, HEX
 
 
 def evaluate(index,cases,encoder=None):
@@ -11,17 +11,24 @@ def evaluate(index,cases,encoder=None):
     rows=[]
     for case in cases:
         expected=set(case['expected_ids'])
+        labels=case.get('expected_commits',{})
+        if not isinstance(labels,dict) or not set(labels)<=expected or not all(HEX.fullmatch(v) for v in labels.values()):
+            raise ValueError('Invalid evaluation source revisions')
+        current={c['id']:c['commit'] for c in index['cards']}
+        stale=any(identity in current and current[identity]!=commit for identity,commit in labels.items())
         started=time.perf_counter();result=retrieve(index,case['request'],encoder)
         elapsed=(time.perf_counter()-started)*1000
         found=[c['id'] for c in result['items']]
         hit=len(expected & set(found))
         rows.append({'id':case['id'],'expected':len(expected),'returned':len(found),'hits':hit,
-            'recall_at_k':hit/len(expected) if expected else None,
-            'precision_at_k':hit/len(found) if found else None,
+            'recall_at_k':hit/len(expected) if expected and not stale else None,
+            'precision_at_k':hit/len(found) if found and not stale else None,
+            'label_revision_mismatch':stale,
             'correct_abstention':not found if not expected else None,
             'mode':result['retrieval_mode'],'latency_ms':round(elapsed,3),'context_chars':result['chars']})
-    positives=[r for r in rows if r['expected']]
+    positives=[r for r in rows if r['expected'] and not r['label_revision_mismatch']]
     return {'schema_version':1,'cases':rows,'case_count':len(rows),
+        'corpus_digest':digest(index),'label_revision_mismatch_cases':sum(r['label_revision_mismatch'] for r in rows),
         'mean_recall_at_k':sum(r['recall_at_k'] for r in positives)/len(positives) if positives else None,
         'correct_abstentions':sum(r['correct_abstention'] is True for r in rows),
         'mean_latency_ms':round(sum(r['latency_ms'] for r in rows)/len(rows),3),
