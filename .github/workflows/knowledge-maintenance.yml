@@ -47,4 +47,4 @@ jobs:
           checkpoint_args=("$CHECKPOINT_ACTION")
           if [ -n "$CHECKPOINT_SNAPSHOT" ]; then checkpoint_args+=(--snapshot "$CHECKPOINT_SNAPSHOT"); fi
           if [ -n "$CHECKPOINT_EXPECTED_ACTIVE" ]; then checkpoint_args+=(--expected-active "$CHECKPOINT_EXPECTED_ACTIVE"); fi
-          python3 -B research_admin.py "${checkpoint_args[@]}"
+          python3 -B collector/research_admin.py "${checkpoint_args[@]}"

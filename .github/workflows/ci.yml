@@ -14,12 +14,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Unit tests (offline fixtures)
-        run: python3 -B -m unittest discover -s . -v
+        run: PYTHONPATH=collector python3 -B -m unittest discover -s tests -v
       - name: Validate generic example
         run: |
           python3 - <<'PY'
           import json, sys
-          sys.path.insert(0, '.')
+          sys.path.insert(0, 'collector')
           from radar import validate
-          validate(json.load(open('example.json')))
+          validate(json.load(open('config/profiles.example.json')))
           PY

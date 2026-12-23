@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('radar', Path(__file__).parent / 'radar.py')
+spec = importlib.util.spec_from_file_location('radar', Path(__file__).resolve().parents[1] / 'collector' / 'radar.py')
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
 
