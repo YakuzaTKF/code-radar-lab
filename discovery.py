@@ -1,6 +1,7 @@
 """Bounded exploration and private idea briefs. No model or source code execution."""
 import datetime as dt
 import hashlib
+from itertools import combinations
 import re
 from urllib.parse import urlsplit
 
@@ -195,46 +196,46 @@ def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None
         # One mechanism per source and one source per mechanism in the shortlist.
         ordered = sorted(cards, key=lambda c: (len(c['blockers']),
                     c['evidence_level'] == 'metadata_and_paths_only', -c['research_priority'], c['source'], c['mechanism']))
-        shortlist, used_sources, used_mechanisms = [], set(), set()
-        for c in ordered:
-            if c['source'] in used_sources or c['mechanism'] in used_mechanisms:
-                continue
-            shortlist.append(c)
-            used_sources.add(c['source']); used_mechanisms.add(c['mechanism'])
-            if len(shortlist) == 3:
-                break
-        # Guarantee a cross-domain question survives when there is one, without
-        # changing its evidence or treating it as qualified for adoption.
-        outside = next((c for c in ordered if c['track'] == 'exploration'), None)
-        if outside and not any(c['track'] == 'exploration' for c in shortlist):
-            shortlist = [*shortlist[:2], outside]
+        shortlist = [card for _, card in select_diverse([(profile['id'], c) for c in ordered],
+                                                        distinct_projects=False)]
         results[profile['id']] = {'ideas': ordered[:12], 'shortlist': shortlist,
             'suppressed_by_decision': suppressed, 'total_hypotheses': len(cards),
             'semantic_analysis_automated': False, 'product_changes_authorized': False}
     return results
 
 
+def select_diverse(pool, distinct_projects=True):
+    """Best ranked compatible set, reserving exploration without greedy swaps.
+
+    Pools are already ordered by evidence quality. Try complete sets before
+    shorter ones; combinations preserve that ranking for equal coverage.
+    """
+    needs_exploration = any(c['track'] == 'exploration' for _, c in pool)
+    for size in range(min(3, len(pool)), 0, -1):
+        for group in combinations(pool, size):
+            if needs_exploration and not any(c['track'] == 'exploration' for _, c in group):
+                continue
+            if distinct_projects and len({p for p, _ in group}) != size:
+                continue
+            if len({c['source'].lower() for _, c in group}) != size:
+                continue
+            if len({c['mechanism'] for _, c in group}) != size:
+                continue
+            return list(group)
+    return []
+
+
 def brief(results, stats):
-    pool = [(identity, card) for identity, value in results.items() for card in value['shortlist']]
+    # Consider the saved alternatives too: a project's local top three can
+    # conflict with other projects while a fourth idea gives useful coverage.
+    pool = [(identity, card) for identity, value in results.items()
+            for card in {c['id']: c for c in [*value.get('ideas', []), *value['shortlist']]}.values()]
     pool.sort(key=lambda pair: (len(pair[1]['blockers']),
         pair[1]['evidence_level'] == 'metadata_and_paths_only', -pair[1]['research_priority'], pair[1]['id']))
-    chosen, projects, sources, mechanisms = [], set(), set(), set()
-    for identity, card in pool:
-        if identity in projects or card['source'] in sources or card['mechanism'] in mechanisms:
-            continue
-        chosen.append((identity, card))
-        projects.add(identity); sources.add(card['source']); mechanisms.add(card['mechanism'])
-        if len(chosen) == 3:
-            break
-    if not any(c['track'] == 'exploration' for _,c in chosen):
-        outside = next((pair for pair in pool if pair[1]['track'] == 'exploration'), None)
-        if outside:
-            identity, card = outside
-            compatible = [(p,c) for p,c in chosen if p != identity and c['source'] != card['source']
-                          and c['mechanism'] != card['mechanism']]
-            chosen = [*compatible[:2], outside]
+    chosen = select_diverse(pool)
     return {'purpose': 'Sugestões e ideias de pesquisa; nenhuma implementação automática.',
             'coverage': stats, 'items': [dict(profile=identity, **{
                 k: card[k] for k in ('id','idea','source','track','why_this_project','evidence_level','blockers','experiment','decision')})
                 for identity,card in chosen],
             'requires_owner_reading_long_report': False, 'integration_approved': False}
+
