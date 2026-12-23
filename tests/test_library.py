@@ -77,6 +77,12 @@ class LibraryTests(unittest.TestCase):
         s['observed_at']=(NOW-dt.timedelta(days=31)).isoformat()
         self.assertFalse(build_index(p,{'ideas':[c]},[s],now=NOW)['cards'])
 
+    def test_source_case_change_does_not_duplicate_a_stable_card(self):
+        old=index();p,c,s=fixture(source='Sample/Source')
+        built=build_index(p,{'ideas':[c]},[s],old,now=NOW)
+        self.assertEqual(len(built['cards']),1)
+        self.assertEqual(built['cards'][0]['source'],'Sample/Source')
+
     def test_quarantine_wrong_commit_license_and_instruction_are_not_indexed(self):
         for kind in ['quarantine','commit','license','instruction']:
             p,c,s=fixture()
