@@ -38,7 +38,7 @@ class BudgetGitHub(GitHub):
                 raise BudgetExhausted('API request budget exhausted')
             if path.startswith('/search/'):
                 if getattr(self, 'search_remaining', 1) <= 0:
-                    raise SourceError('Search request budget exhausted')
+                    raise BudgetExhausted('Search request budget exhausted')
                 if hasattr(self, 'search_remaining'):
                     self.search_remaining -= 1
                 delay = max(0, getattr(self, 'next_search', 0) - time.monotonic())
@@ -63,6 +63,19 @@ class BudgetGitHub(GitHub):
         self.core_calls = 0
         self.limit = min(self.limit, max(0, remaining))
         self.search_remaining = resources.get('search', {}).get('remaining', 0)
+
+
+def repository_search(client, query, size, page):
+    params = {'q': query + ' is:public archived:false', 'per_page': size, 'sort': 'updated', 'page': 1}
+    first = client.get('/search/repositories', params)
+    count = min(1000, first.get('total_count', len(first.get('items', []))))
+    pages = max(1, (count + size - 1) // size)
+    selected = (page - 1) % pages + 1
+    if selected == 1:
+        return first
+    extra = client.get('/search/repositories', {**params, 'page': selected})
+    return {**first, 'items': [*first.get('items', []), *extra.get('items', [])],
+            'incomplete_results': bool(first.get('incomplete_results') or extra.get('incomplete_results'))}
 
 
 def ci_evidence(client, name, commit):
@@ -159,12 +172,13 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
             associations.setdefault(name, set()).add(profile['id'])
         for query in profile.get('queries', []):
             try:
-                response = client.get('/search/repositories', {'q': query + ' is:public archived:false',
-                                      'per_page': search_size, 'page': search_page, 'sort': 'updated'})
+                response = repository_search(client, query, search_size, search_page)
                 if response.get('incomplete_results'):
                     errors.append({'channel': profile['id'], 'error': 'incomplete_search'})
                 for repo in response.get('items', []):
                     associations.setdefault(repo['full_name'], set()).add(profile['id'])
+            except BudgetExhausted:
+                warnings.append({'channel': profile['id'], 'warning': 'search_quota_deferred'})
             except SourceError as error:
                 errors.append({'channel': profile['id'], 'error': str(error)})
     for lead in leads:
@@ -176,14 +190,15 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     if exploration:
         for mechanism, query in exploration_queries():
             try:
-                response = client.get('/search/repositories', {'q': query + ' is:public archived:false',
-                                      'per_page': search_size, 'page': search_page, 'sort': 'updated'})
+                response = repository_search(client, query, search_size, search_page)
                 if response.get('incomplete_results'):
                     errors.append({'channel': 'exploration', 'error': 'incomplete_search'})
                 for repo in response.get('items', []):
                     name = repo['full_name']
                     associations.setdefault(name, set()).add('__exploration')
                     exploratory.add(name)
+            except BudgetExhausted:
+                warnings.append({'channel': 'exploration', 'warning': 'search_quota_deferred'})
             except SourceError as error:
                 errors.append({'channel': 'exploration', 'error': str(error)})
     # Preserve prior discoveries and rotate refresh work through the backlog.
@@ -192,7 +207,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                and stamp(old['retry_after']) > now}
     for name in previous:
         associations.setdefault(name, set())
-    seeds = [n for n in seeds if n not in cooling]
+    seeds = [n for n in seeds if n not in cooling and (not previous.get(n, {}).get('observed_at')
+             or (now-stamp(previous[n]['observed_at'])).total_seconds() >= 3600)]
     for name in cooling:
         associations.pop(name, None)
     exploratory -= cooling

@@ -115,9 +115,16 @@ def mechanism_matches(snapshot):
     matches = []
     for key, spec in MECHANISMS.items():
         hits = [k for k in spec['terms'] if term_matches(k, text)]
-        evidence = [p for p in paths if any(term_matches(k, p) for k in spec['terms'])]
-        if len(hits) >= 2 and evidence:
-            matches.append({'id': key, 'terms': hits, 'paths': evidence[:4]})
+        if len(hits) < 2:
+            continue
+        evidence = []
+        for path in paths:
+            if any(term_matches(k, path) for k in spec['terms']):
+                evidence.append(path)
+                if len(evidence) == 4:
+                    break
+        if evidence:
+            matches.append({'id': key, 'terms': hits, 'paths': evidence})
     return matches
 
 
