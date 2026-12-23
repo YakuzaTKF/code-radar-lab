@@ -24,6 +24,20 @@ def source():
 
 
 class ResearchTests(unittest.TestCase):
+    def test_pillar_evidence_stops_at_eight_paths_and_skips_unmatched_pillars(self):
+        import research
+        snap = source()
+        snap['entries'] = [{'path': f'src/agent_queue_{i}.py', 'mode': '100644'}
+                           for i in range(10000)]
+        missing = {**PILLAR, 'id': 'unmatched', 'keywords': ['absent', 'unknown']}
+        profile = {**STRICT, 'pillars': [PILLAR, missing]}
+        with patch.object(research, 'term_matches', wraps=research.term_matches) as match:
+            result = self.record(profile, snap)
+        self.assertEqual([p['id'] for p in result['matched_pillars']], ['durable-work'])
+        self.assertEqual(result['matched_pillars'][0]['suggested_paths'],
+                         [f'src/agent_queue_{i}.py' for i in range(8)])
+        self.assertLess(match.call_count, 50)
+
     def test_word_boundaries_do_not_confuse_forms_with_media_formats(self):
         self.assertFalse(term_matches('form', 'video format conversion'))
         self.assertFalse(term_matches('rust', 'trusted service'))
@@ -127,3 +141,4 @@ class ResearchTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+

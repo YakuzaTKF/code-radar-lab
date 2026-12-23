@@ -96,8 +96,15 @@ def enrich(record, snapshot, profile, now=None):
     matches = []
     for pillar in profile.get('pillars', []):
         hits = sorted({k for k in pillar['keywords'] if term_matches(k, text)})
-        paths = [p for p in entries if any(term_matches(k, p) for k in pillar['keywords'])]
-        if len(hits) >= pillar.get('min_matches', 2) and paths:
+        if len(hits) < pillar.get('min_matches', 2):
+            continue
+        paths = []
+        for path in entries:
+            if any(term_matches(k, path) for k in pillar['keywords']):
+                paths.append(path)
+                if len(paths) == 8:
+                    break
+        if paths:
             matches.append({'id': pillar['id'], 'keyword_matches': hits,
                             'suggested_paths': paths[:8], 'goal': pillar['goal'],
                             'acceptance': pillar['acceptance'], 'content_verified': False})
@@ -138,3 +145,4 @@ def enrich(record, snapshot, profile, now=None):
         record['status'] = 'review'
     record['next_step'] = 'inspect_exact_source_and_license_then_propose_acceptance_test'
     return record
+
