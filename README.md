@@ -12,6 +12,8 @@
   &nbsp; · &nbsp;
   <a href="docs/operations.md">Documentação</a>
   &nbsp; · &nbsp;
+  <a href="docs/research-library.md">Biblioteca para agentes</a>
+  &nbsp; · &nbsp;
   <a href="#executar-localmente">Começar</a>
 </p>
 
@@ -54,6 +56,7 @@ Houve 5 avisos e 3 fontes adiadas pelo orçamento. O [monitor posterior](https:/
 - Coloca evidência insuficiente, incompatível ou pouco relevante em quarentena; preserva o material bruto.
 - Mantém snapshots verificáveis, ponteiro de recuperação e pausa de aprendizado após restauração.
 - Distribui a pesquisa por perfis e assuntos, com leitura direcionada dos caminhos que sustentam cada frente. A [proposta de pesquisa da operação](docs/operation-research.md) descreve coleta, comparação, experimentos e provas ainda necessárias.
+- Publica índices privados por pilar e uma [consulta RAG para agentes](docs/research-library.md), com busca lexical/semântica local, contexto limitado, citações e feedback ligado à versão da fonte.
 
 Similaridade é uma triagem. Adotar uma ideia ainda exige revisão de fonte, licença, segurança e teste de benefício no consumidor. Se o modelo falhar, nenhuma sugestão bruta é liberada e a memória não é promovida.
 
