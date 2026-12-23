@@ -140,3 +140,9 @@ contratos de entrada. Nunca executa código minerado e não comprova benefício 
 passar em fixtures sintéticas. Experimentos com implementações reais ficam preparados
 para revisão de fonte, licença, isolamento e comparação com baseline. Não são
 executados automaticamente pelo coletor.
+
+O workflow manual `Knowledge checkpoint controls` oferece as mesmas quatro operações
+sem transportar credenciais para outro computador. `restore` e `approve` exigem o
+ID exato da geração ativa; uma atualização concorrente faz a operação falhar sem
+sobrescrever a memória. O comando `drill` é somente leitura e não reverte a geração
+ativa. Os IDs são hashes de conteúdo; dados e perfis continuam no armazém privado.
