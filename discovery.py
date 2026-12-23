@@ -218,17 +218,21 @@ def brief(results, stats):
     pool = [(identity, card) for identity, value in results.items() for card in value['shortlist']]
     pool.sort(key=lambda pair: (len(pair[1]['blockers']),
         pair[1]['evidence_level'] == 'metadata_and_paths_only', -pair[1]['research_priority'], pair[1]['id']))
-    chosen, projects, sources = [], set(), set()
+    chosen, projects, sources, mechanisms = [], set(), set(), set()
     for identity, card in pool:
-        if identity in projects or card['source'] in sources:
+        if identity in projects or card['source'] in sources or card['mechanism'] in mechanisms:
             continue
-        chosen.append((identity, card)); projects.add(identity); sources.add(card['source'])
+        chosen.append((identity, card))
+        projects.add(identity); sources.add(card['source']); mechanisms.add(card['mechanism'])
         if len(chosen) == 3:
             break
-    explore = next((pair for pair in pool if pair[1]['track'] == 'exploration'
-                    and pair[1]['source'] not in {c['source'] for _,c in chosen[:2]}), None)
-    if explore and not any(c['track'] == 'exploration' for _,c in chosen):
-        chosen = [*chosen[:2], explore]
+    if not any(c['track'] == 'exploration' for _,c in chosen):
+        outside = next((pair for pair in pool if pair[1]['track'] == 'exploration'), None)
+        if outside:
+            identity, card = outside
+            compatible = [(p,c) for p,c in chosen if p != identity and c['source'] != card['source']
+                          and c['mechanism'] != card['mechanism']]
+            chosen = [*compatible[:2], outside]
     return {'purpose': 'Sugestões e ideias de pesquisa; nenhuma implementação automática.',
             'coverage': stats, 'items': [dict(profile=identity, **{
                 k: card[k] for k in ('id','idea','source','track','why_this_project','evidence_level','blockers','experiment','decision')})

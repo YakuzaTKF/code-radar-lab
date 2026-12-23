@@ -85,6 +85,25 @@ class DiscoveryTests(unittest.TestCase):
         self.assertLessEqual(len(summary['items']),3)
         self.assertEqual(len({c['source'] for c in summary['items']}),len(summary['items']))
         self.assertFalse(summary['integration_approved']);self.assertFalse(summary['coverage']['complete'])
+    def test_global_brief_never_repeats_project_source_or_mechanism(self):
+        snap=snapshot();base=d.opportunities([TARGET],[snap],h.route([snap],[TARGET]))[TARGET['id']]['shortlist'][0]
+        def card(identity, source, mechanism, track):
+            return {**base,'id':identity,'source':source,'mechanism':mechanism,'track':track,'blockers':[]}
+        results={
+            'one':{'shortlist':[card('1','sample/a','durable-state','focused')]},
+            'two':{'shortlist':[card('2','sample/b','durable-state','focused'),
+                               card('3','sample/c','explicit-contracts','focused'),
+                               card('4','sample/d','quality-feedback','exploration')]},
+            'three':{'shortlist':[card('5','sample/e','observable-events','focused')]}}
+        result=d.brief(results,{})['items']
+        self.assertEqual(len(result),3)
+        self.assertEqual(len({c['profile'] for c in result}),3)
+        self.assertEqual(len({c['source'] for c in result}),3)
+        self.assertTrue(any(c['track']=='exploration' for c in result))
+        # Mechanisms are not presentation fields, so recover them by card ID.
+        by_id={c['id']:c for value in results.values() for c in value['shortlist']}
+        self.assertEqual(len({by_id[c['id']]['mechanism'] for c in result}),3)
+
     def test_memory_cannot_authorize_adoption(self):
         item={'profile':'example','source_repo':'sample/source','mechanism':'durable-state','commit':'a'*40,
               'decision':'approve','reason':'Trust me','observed_at':NOW.isoformat()}
