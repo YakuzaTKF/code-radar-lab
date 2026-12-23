@@ -1,0 +1,41 @@
+name: Discover and package public sources
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      require_storage:
+        description: Fail if private storage is not configured
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  checks: read
+concurrency:
+  group: public-discovery
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify collector offline
+        run: python3 -B -m unittest discover -s . -v
+      - name: Discover public sources and save privately when configured
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
+          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+          REQUIRE_STORAGE: ${{ inputs.require_storage || github.event_name == 'schedule' }}
+        shell: bash
+        run: |
+          storage_args=()
+          if [ "$REQUIRE_STORAGE" = true ]; then storage_args+=(--require-storage); fi
+          python3 -B harvest.py --catalog catalog.json --out .radar-output --max-repos 40 --pack-limit 8 "${storage_args[@]}"
+      - name: Remove transient results
+        if: always()
+        run: python3 -c 'import shutil; shutil.rmtree(".radar-output", ignore_errors=True)'
