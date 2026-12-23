@@ -18,7 +18,7 @@ from research_state import compact_state, read_entries
 from collection import (TREE_VERSION, SourceSkipped, source_tree, bounded_cache,
                         write_archives, collection_metrics, save_outputs)
 from discovery import (MECHANISMS, exploration_queries, select_sources, context_plan,
-                       opportunities, brief, validate_inputs, stamp)
+                       opportunities, brief, validate_inputs, stamp, mechanism_matches)
 
 
 class BudgetGitHub(GitHub):
@@ -206,6 +206,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     snapshots, reused_count, changed_count, skipped_count = [], 0, 0, 0
     attempted, quota_deferred = set(), set()
     packs, new_pack_count = {}, 0
+    ranked, mechanism_cache = {}, {}
 
     def remaining():
         return client.limit - getattr(client, 'core_calls', client.calls) if type(getattr(client, 'calls', None)) is int and hasattr(client, 'limit') else float('inf')
@@ -238,17 +239,19 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
             # Interleave context with discovery so a large backlog cannot spend
             # all available quota before any useful source excerpts are read.
             snapshots.sort(key=lambda s: s['source'])
-            channels = route(snapshots, profiles)
-            private_routes = route(snapshots, private_profiles) if private_profiles else {}
+            fresh = [s for s in snapshots if s['source'] in wave]
+            channels = route(fresh, profiles)
+            private_routes = route(fresh, private_profiles) if private_profiles else {}
             by_name = {s['source']: s for s in snapshots}
-            ranked = {}
+            for snap in fresh:
+                mechanism_cache[snap['source']] = mechanism_matches(snap)
             for records in [*channels.values(), *private_routes.values()]:
                 for item in records:
                     if item['status'] == 'candidate':
                         value = (item.get('research_priority', 0), len(item.get('matched_pillars', [])), item['score'])
                         ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0)), value)
             wave_new = 0
-            for name in context_plan(ranked, snapshots, len(snapshots)):
+            for name in context_plan(ranked, snapshots, len(snapshots), mechanisms=mechanism_cache):
                 if name in packs or len(packs) >= pack_limit:
                     continue
                 if wave_new >= 4 and offset + 15 < len(names):

@@ -121,13 +121,14 @@ def mechanism_matches(snapshot):
     return matches
 
 
-def context_plan(ranked, snapshots, maximum):
+def context_plan(ranked, snapshots, maximum, mechanisms=None):
     cached = {s['source'] for s in snapshots if s.get('context_pack', {}).get('commit') == s['commit']}
     normal = sorted(ranked, key=lambda n: (n in cached, *(-v for v in ranked[n]), n))
     alternatives = []
     for s in snapshots:
         checks = s['ci_evidence']
-        if (mechanism_matches(s) and checks.get('success') and not checks.get('failed')
+        matches = mechanism_matches(s) if mechanisms is None else mechanisms.get(s['source'], [])
+        if (matches and checks.get('success') and not checks.get('failed')
                 and not checks.get('pending') and not checks.get('limited')):
             alternatives.append(s['source'])
     reserve = min(2, maximum // 3)

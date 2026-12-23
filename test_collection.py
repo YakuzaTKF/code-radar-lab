@@ -281,6 +281,18 @@ class CollectionTests(unittest.TestCase):
                 collect.assert_not_called()
                 self.assertEqual(json.loads(output.getvalue())['storage'],'unchanged')
 
+    def test_batches_classify_each_source_once_before_final_routing(self):
+        api=FakeAPI()
+        catalog={'profiles':[{**PROFILE,'id':f'channel-{i}',
+                  'seeds':[f'sample/source-{i}-{j}' for j in range(10)]} for i in range(6)]}
+        with patch.object(h,'route',wraps=h.route) as classify, \
+             patch.object(h,'mechanism_matches',wraps=h.mechanism_matches) as mechanisms:
+            report,_,_=h.harvest(api,catalog,max_repos=60,pack_limit=24)
+        count=report['stats']['analyzed']
+        self.assertEqual(count,60)
+        self.assertEqual(sum(len(call.args[0]) for call in classify.call_args_list),2*count)
+        self.assertEqual(mechanisms.call_count,count)
+
 
 if __name__ == '__main__':
     unittest.main()
