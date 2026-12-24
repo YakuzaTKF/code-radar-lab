@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.parse
 
 from radar import GitHub, SourceError, SourceHTTP, BudgetExhausted, assess, validate, request_json
@@ -30,6 +31,9 @@ from community import collect_hacker_news, active_leads
 from refresh import reuse_context
 from license_policy import validate_license_evidence, resolve_license
 from library_maturity import validate_targets, targeted_order, library_health, task_questions
+from production import (unanswered_scopes, retry_lane, priority_paths, reinvestigation_paths,
+                        reinvestigation_queue, productivity)
+from research_state import expand_contexts
 
 
 class BudgetGitHub(GitHub):
@@ -40,6 +44,9 @@ class BudgetGitHub(GitHub):
         self.core_calls = 0
         self.search_calls = 0
         self.limit = limit
+        self.phase = 'discovery'
+        self.phase_calls = {'analysis': 0, 'context': 0, 'discovery': 0}
+        self.context_reserve = 0
         self.lock = threading.Lock()
 
     def reserve(self, path):
@@ -60,7 +67,11 @@ class BudgetGitHub(GitHub):
             else:
                 if self.core_calls >= self.limit:
                     raise BudgetExhausted('API request budget exhausted')
+                if (self.phase == 'analysis' and self.context_reserve
+                        and self.core_calls >= self.limit-max(0, self.context_reserve-self.phase_calls['context'])):
+                    raise BudgetExhausted('Context request reserve reached')
                 self.core_calls += 1
+                self.phase_calls[self.phase] += 1
             self.calls += 1
 
     def get(self, path, params=None):
@@ -74,6 +85,11 @@ class BudgetGitHub(GitHub):
         self.core_calls = 0
         self.limit = min(self.limit, max(0, remaining))
         self.search_remaining = resources.get('search', {}).get('remaining', 0)
+        self.phase_calls = {'analysis': 0, 'context': 0, 'discovery': 0}
+
+    def reserve_context_budget(self, enabled=True):
+        # A floor for source bytes, shared with the hard hourly/request ceiling.
+        self.context_reserve = int(max(0, self.limit-self.core_calls)*.45) if enabled else 0
 
 
 def repository_search(client, query, size, page):
@@ -166,7 +182,8 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None, task_evaluations=None, community_previous=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None, task_evaluations=None, community_previous=None, reinvestigation=None):
+    started = time.monotonic()
     client.license_evidence=validate_license_evidence(license_document or {})
     profiles = validate(catalog)
     leads = active_leads(leads or [])
@@ -179,12 +196,17 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     if type(exploration) is not bool:
         raise ValueError('Invalid exploration configuration')
     private_profiles = validate({'profiles': routing_profiles}) if routing_profiles else []
-    previous = previous or {}
+    previous = expand_contexts(previous or {})
+    unanswered = unanswered_scopes(previous_libraries, task_evaluations)
     targets=validate_targets(coverage_targets or {}, private_profiles)
     associations, errors, warnings = {}, [], []
     if community['status'] in ('partial', 'unavailable'):
         warnings.append({'channel': 'hacker_news', 'warning': 'community_source_' + community['status']})
-    seeds = []
+    retry_rows = retry_lane(reinvestigation, previous, dt.datetime.now(dt.timezone.utc))
+    retries = {row['source']: row for row in retry_rows}
+    seeds = list(retries)
+    for row in retry_rows:
+        associations.setdefault(row['source'], set()).add(row['profile'])
     # Private source names are public references, not consumer identities. Never
     # send private queries, pillar text, issue URLs or target repositories to search.
     for profile in private_profiles:
@@ -263,22 +285,29 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     ordered=targeted_order(ordered,targets,previous_libraries or {},previous,now,task_evaluations=task_evaluations)
     names = select_sources([], ordered, exploratory, previous, max_repos) if exploration or exploratory else ordered[:max_repos]
     names=targeted_order(names,targets,previous_libraries or {},previous,now,task_evaluations=task_evaluations)
+    retry_names = [n for n in retries if n in names]
+    names = retry_names + [n for n in names if n not in retries]
     state = dict(previous)
     for name in associations:
         state.setdefault(name, {'source': name, 'discovered_at': now.isoformat(), 'observed_at': ''})
     snapshots, reused_count, changed_count, skipped_count = [], 0, 0, 0
     attempted, quota_deferred = set(), set()
     packs, new_pack_count = {}, 0
+    same_commit_reuses, rebound_count = 0, 0
     ranked, mechanism_cache, context_memberships, preferred_by_source = {}, {}, {}, {}
 
     def remaining():
         return client.limit - getattr(client, 'core_calls', client.calls) if type(getattr(client, 'calls', None)) is int and hasattr(client, 'limit') else float('inf')
 
+    if isinstance(client, BudgetGitHub):
+        client.reserve_context_budget(enabled=pack_limit > 0)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for offset in range(0, len(names), 15):
+        for offset in range(0, len(names), 6):
             if remaining() < 4:
                 break
-            wave = names[offset:offset+15]
+            wave = names[offset:offset+6]
+            if isinstance(client, BudgetGitHub):
+                client.phase = 'analysis'
             attempted.update(wave)
             futures = {pool.submit(analyze, client, name, previous.get(name, {})): name for name in wave}
             for future in as_completed(futures):
@@ -318,24 +347,30 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 related = [r for records in private_routes.values() for r in records
                            if r['source'] == snap['source']]
                 hints=[path for t in targets if t['source']==snap['source'] for path in t['paths']]
-                preferred_by_source[snap['source']] = list(dict.fromkeys(hints+evidence_paths(related, mechanism_cache[snap['source']])))[:24]
+                scoped = {pid: [r for r in rows if r['source']==snap['source']]
+                          for pid, rows in private_routes.items()}
+                urgent = priority_paths(scoped, unanswered)
+                retry = retries.get(snap['source'])
+                retry_paths = reinvestigation_paths(retry, snap, previous.get(snap['source'], {})) if retry else []
+                preferred_by_source[snap['source']] = list(dict.fromkeys(
+                    urgent+retry_paths+hints+evidence_paths(related, mechanism_cache[snap['source']])))[:24]
             for profile_id, records in [*channels.items(), *private_routes.items()]:
                 for item in records:
                     if item['status'] == 'candidate':
                         gap_ids = {p['id'] for p in (prior_coverage or {}).get(profile_id, {}).get('pillars', [])
                                    if not p.get('screened_ideas')}
-                        gap_count = sum(1+gap_weight(evolution or {}, profile_id, p['id'])
+                        task_gaps = sum((profile_id, p['id']) in unanswered for p in item.get('matched_pillars', []))
+                        gap_count = 10*task_gaps + sum(1+gap_weight(evolution or {}, profile_id, p['id'])
                                         for p in item.get('matched_pillars', []) if p['id'] in gap_ids)
-                        value = (item.get('research_priority', 0), gap_count, len(item.get('matched_pillars', [])), item['score'])
-                        ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0, 0)), value)
-            wave_new = 0
+                        value = (task_gaps, item.get('research_priority', 0), gap_count, len(item.get('matched_pillars', [])), item['score'])
+                        ranked[item['source']] = max(ranked.get(item['source'], (0, 0, 0, 0, 0)), value)
+            if isinstance(client, BudgetGitHub):
+                client.phase = 'context'
             plan = context_plan(ranked, snapshots, len(snapshots), mechanisms=mechanism_cache)
             plan = fair_order(plan, context_memberships, [p['id'] for p in private_profiles], now.hour)
             for name in plan:
                 if name in packs or len(packs) >= pack_limit:
                     continue
-                if wave_new >= 4 and offset + 15 < len(names):
-                    break
                 snap = by_name[name]
                 existing = previous.get(name, {}).get('context_pack')
                 relevant = set(associations[name]) | context_memberships.get(name, set())
@@ -349,6 +384,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 rebound = reuse_context(existing, previous.get(name, {}), snap, keywords, preferred, max_files)
                 if rebound is not None:
                     packs[name] = rebound
+                    rebound_count += 1
                     state[name]['context_pack'] = rebound
                     continue
                 if (existing and existing.get('commit') == snap['commit']
@@ -356,6 +392,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                         and existing.get('selection_keywords') == keywords
                         and existing.get('preferred_paths', []) == preferred):
                     packs[name] = existing
+                    same_commit_reuses += 1
                 else:
                     if remaining() < max_files + 3:
                         break
@@ -364,7 +401,6 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                                            max_chars=48_000 if preferred else 30_000,
                                            preferred_paths=preferred, max_files=max_files)
                         new_pack_count += 1
-                        wave_new += 1
                     except BudgetExhausted:
                         break
                     except SourceError:
@@ -373,6 +409,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                         errors.append({'source': name, 'error': failure_record(error, 'context_pack')})
                 if name in packs:
                     state[name]['context_pack'] = packs[name]
+                    if name in retries and packs[name].get('commit') == retries[name]['commit']:
+                        snap['reinvestigation_key'] = retries[name]['key']
     snapshots.sort(key=lambda s: s['source'])
     channels = route(snapshots, profiles)
     stats = {'discovered': len(associations), 'accumulated_sources': len(state),
@@ -388,15 +426,25 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
              'complete': not errors, 'api_requests': client.calls if type(getattr(client, 'calls', None)) is int else None}
     stats.update({'hacker_news_status': community['status'], 'hacker_news_requests': community['requests'],
                   'hacker_news_leads': len(community['leads']), 'hacker_news_cache_hits': community.get('cache_hits', 0),
-                  'context_packs_rebound': sum('reused_from_commit' in p for p in packs.values())})
-    stats['context_selection_policy'] = 'balanced_profiles_targeted_evidence_v2'
+                  'context_packs_rebound': rebound_count,
+             'context_packs_same_commit_reused': same_commit_reuses,
+             'cache_tree_entries_available': sum('entries' in p or 'entries_zlib_base64' in p for p in previous.values()),
+             'cache_tree_entries_evicted': sum(bool(p.get('commit')) and 'entries' not in p and 'entries_zlib_base64' not in p for p in previous.values()),
+             'cache_contexts_available': sum('context_pack' in p for p in previous.values()),
+             'reinvestigation_sources_packed': sum(n in packs for n in retries),
+             'analysis_core_requests': getattr(client, 'phase_calls', {}).get('analysis', 0),
+             'context_core_requests': getattr(client, 'phase_calls', {}).get('context', 0),
+             'context_reserved_requests': getattr(client, 'context_reserve', 0),
+             'collection_elapsed_seconds': round(time.monotonic()-started, 3)})
+    stats['context_selection_policy'] = 'reserved_context_task_gaps_reinvestigation_v3'
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,
               'failures': errors, 'warnings': warnings, 'community': community}
     return report, state, snapshots
 
 
 def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
-            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None, previous_libraries=None, task_documents=None, library_feedback=None, coverage_targets=None):
+            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None, previous_libraries=None, task_documents=None, library_feedback=None, coverage_targets=None, reinvestigation=None, previous_task_evaluations=None, previous_productivity=None):
+    previous = expand_contexts(previous or {})
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
@@ -423,6 +471,8 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
         report['stats']['semantic_filter_available'] = semantic_ok
         report['stats']['semantic_accepted'] = review['accepted']
         report['stats']['semantic_quarantined'] = len(review['quarantined'])
+    files['data/research-reinvestigation.json'] = reinvestigation_queue(
+        review, reinvestigation, profiles, snapshots, accepted_ideas=ideas)
     files['data/research-opportunities.json'] = ideas
     files['data/research-coverage.json'] = coverage_summary(profiles, routes, ideas, review)
     files['data/research-comparison-queue.json'] = comparison_queue(profiles, ideas, consumer_baselines or {})
@@ -457,6 +507,13 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
         for pillar in index['pillars']:
             files['data/profiles/'+profile['id']+'/library/'+pillar+'.json']=pillar_index(index,pillar)
         library_count+=len(index['cards'])
+    libraries = {p['id']: files['data/profiles/'+p['id']+'/library-index.json'] for p in profiles}
+    evaluations = {p['id']: files['data/profiles/'+p['id']+'/library-task-evaluation.json'] for p in profiles
+                   if 'data/profiles/'+p['id']+'/library-task-evaluation.json' in files}
+    files['data/research-productivity.json'] = productivity(libraries, evaluations,
+        previous_task_evaluations or {}, previous_productivity, report['stats'])
+    for key in ('new_evidence_identities', 'tasks_with_references', 'task_count', 'newly_answered_tasks', 'task_regressions'):
+        report['stats'][key] = files['data/research-productivity.json'][key]
     report['stats']['library_cards']=library_count
     report['stats']['library_citation_rejections']=citation_rejections
     files['data/research-brief.json'] = brief(ideas, report.get('stats', {}))
@@ -531,7 +588,10 @@ def main():
         vault = Vault(repo, token) if repo else None
         heartbeat('running')
         stage = 'private_storage_read'
-        previous = vault.read('data/harvest-state.json', {}) if vault else {}
+        previous = expand_contexts(vault.read('data/harvest-state.json', {}) if vault else {})
+        previous_productivity = vault.read('data/research-productivity.json', {}) if vault else {}
+        retry_history = vault.read('data/research-reinvestigation.json', {}) if vault else {}
+        previous_review = vault.read('data/semantic-review.json', {}) if vault else {}
         community_previous = vault.read('data/hacker-news-signals.json', {}) if vault else {}
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
         consumer_baselines = vault.read('data/research-consumer-baselines.json', {}) if vault else {}
@@ -544,6 +604,7 @@ def main():
                             for p in profiles} if vault else {}
         task_evaluations={p['id']:vault.read('data/profiles/'+p['id']+'/library-task-evaluation.json',{},ref=library_ref)
                           for p in profiles} if vault else {}
+        reinvestigation = reinvestigation_queue(previous_review, retry_history, profiles)
         library_feedback={p['id']:vault.read('data/profiles/'+p['id']+'/library-feedback.json',{},ref=library_ref) for p in profiles} if vault else {}
         license_document=vault.read('data/research-license-evidence.json',{}) if vault else {}
         coverage_targets=vault.read('data/research-targets.json',{}) if vault else {}
@@ -577,7 +638,7 @@ def main():
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
                                           routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page,
                                           knowledge=graph, prior_coverage=prior_coverage, evolution=evolution,
-                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries,license_document=license_document,task_evaluations=task_evaluations,community_previous=community_previous)
+                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries,license_document=license_document,task_evaluations=task_evaluations,community_previous=community_previous,reinvestigation=reinvestigation)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
@@ -587,7 +648,8 @@ def main():
             metrics = vault.read('data/collection-metrics.json', {})
             persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
                     previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context,
-                    consumer_baselines=consumer_baselines, previous_libraries=previous_libraries,task_documents=task_documents,library_feedback=library_feedback,coverage_targets=coverage_targets)
+                    consumer_baselines=consumer_baselines, previous_libraries=previous_libraries,task_documents=task_documents,library_feedback=library_feedback,coverage_targets=coverage_targets, reinvestigation=reinvestigation,
+                    previous_task_evaluations=task_evaluations,previous_productivity=previous_productivity)
             storage = 'saved_privately'
             heartbeat('saved' if report['stats']['complete'] and report['stats'].get('semantic_filter_available', True) else 'failed')
         # The only normal public log output: aggregate counts, never private identities.

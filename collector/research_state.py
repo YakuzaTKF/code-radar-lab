@@ -36,3 +36,35 @@ def compact_state(state):
             item['entries_zlib_base64'] = base64.b64encode(zlib.compress(raw)).decode('ascii')
         result[name] = item
     return result
+
+
+def compress_contexts(state):
+    """Compress disposable context cache without changing archived source evidence."""
+    result = compact_state(state)
+    for item in result.values():
+        if 'context_pack' in item:
+            raw = json.dumps(item.pop('context_pack'), ensure_ascii=False, separators=(',', ':')).encode()
+            if len(raw) > MAX_RESPONSE:
+                raise SourceError('Context exceeds state format limit')
+            item['context_zlib_base64'] = base64.b64encode(zlib.compress(raw)).decode('ascii')
+    return result
+
+
+def expand_contexts(state):
+    result = {}
+    for name, value in state.items():
+        item = dict(value)
+        if 'context_zlib_base64' in item:
+            try:
+                decoder = zlib.decompressobj()
+                raw = decoder.decompress(base64.b64decode(item.pop('context_zlib_base64'), validate=True), MAX_RESPONSE+1)
+                if len(raw) > MAX_RESPONSE or decoder.unconsumed_tail or not decoder.eof or decoder.unused_data:
+                    raise ValueError('Invalid context cache')
+                context = json.loads(raw)
+                if not isinstance(context, dict):
+                    raise ValueError('Invalid context cache')
+                item['context_pack'] = context
+            except (TypeError, ValueError, zlib.error):
+                raise SourceError('Invalid compressed context state') from None
+        result[name] = item
+    return result

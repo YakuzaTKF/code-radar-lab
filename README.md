@@ -54,6 +54,8 @@ Houve 5 avisos e 3 fontes adiadas pelo orçamento. O [monitor posterior](https:/
 
 ## O que faz
 
+A [produção de evidências](docs/research-production.md) reserva orçamento para leitura de código, prioriza lacunas das tarefas reais, reinvestiga rejeições elegíveis e mede referências novas e perguntas atendidas. O cache comprimido preserva mais material dentro do mesmo teto. Os ganhos offline não substituem a medição nas coletas reais.
+
 - Descobre fontes públicas por assuntos genéricos e reaproveita análises pelo commit exato.
 - Usa o Hacker News como complemento público sem token: examina até 30 histórias Show HN por execução, com cache e amostragem rotativa e encaminha links de repositórios para investigação, sem tratar posts como evidência técnica.
 - Reúne trechos de implementação, caminhos, origem e hashes sem executar código minerado.
