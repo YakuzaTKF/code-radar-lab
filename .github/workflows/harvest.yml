@@ -21,6 +21,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
+    permissions:
+      contents: read
+      checks: read
+      actions: read
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -64,3 +68,12 @@ jobs:
         if: always()
         run: python3 -c 'import shutil; shutil.rmtree(".radar-output", ignore_errors=True)'
 
+      - name: Verify health after cadence-triggered collection
+        if: always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAL_READ_TOKEN: ${{ secrets.TRIAL_READ_TOKEN }}
+          VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
+          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+        run: python3 -B collector/monitoring.py
