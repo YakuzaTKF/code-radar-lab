@@ -102,5 +102,20 @@ class UtilityTests(unittest.TestCase):
         new['ci_evidence']['failed']=1
         self.assertFalse(any(c['source']=='zzz/framework' for c in selected()))
 
+    def test_large_python_file_yields_complete_real_function_instead_of_imports(self):
+        from context_pack import pack
+        from research_library import section_passage
+        from test_harvest import FakeAPI
+        api=FakeAPI();original=api.file
+        function='    def resume_queue(self, checkpoint):\n        pending = self.persist(checkpoint)\n        return self.resume(pending)\n'
+        source='# unrelated header\n'*800+'class Worker:\n'+function
+        api.file=lambda name,path,commit:source.encode() if path.endswith('.py') else original(name,path,commit)
+        entries=[{'path':p,'type':'blob','mode':'100644','size':len(source)} for p in ['LICENSE','src/engine.py']]
+        context=pack(api,'sample/source','a'*40,entries,['persist','resume','checkpoint'])
+        doc=next(f for f in context['files'] if f['path']=='src/engine.py')
+        self.assertEqual(doc['text'],function);self.assertEqual(doc['excerpt_start_line'],802)
+        self.assertEqual(doc['sha256'],hashlib.sha256(source.encode()).hexdigest())
+        self.assertEqual(section_passage(doc['text'],'durable-state'),(0,function))
+
 
 if __name__=='__main__':unittest.main()

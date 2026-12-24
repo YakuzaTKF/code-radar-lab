@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import textwrap
 import unicodedata
 from collections import Counter
 
@@ -67,7 +68,7 @@ def validate_index(index, profile):
 def section_passage(text, mechanism):
     """Prefer a complete Python function; never invent missing parent source."""
     try:
-        tree = ast.parse(text)
+        tree = ast.parse(textwrap.dedent(text))
     except (SyntaxError, ValueError, RecursionError):
         return None
     lines = text.splitlines(keepends=True)

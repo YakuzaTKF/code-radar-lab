@@ -66,6 +66,25 @@ def symbols(path, text):
             for number, line in enumerate(text.splitlines(), 1) if (m := pattern.match(line))][:60]
 
 
+def python_window(text, keywords, budget):
+    """Choose existing complete function bytes, retaining original line offsets."""
+    try:tree=ast.parse(text)
+    except (SyntaxError,ValueError,RecursionError):return None
+    lines=text.splitlines(keepends=True);offsets=[0]
+    for line in lines:offsets.append(offsets[-1]+len(line))
+    candidates=[]
+    for node in ast.walk(tree):
+        if not isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+        start=min([node.lineno,*(d.lineno for d in node.decorator_list)])-1
+        passage=text[offsets[start]:offsets[node.end_lineno]]
+        if not 80<=len(passage)<=budget:continue
+        low=passage.lower();hits=sum(k.lower() in low for k in keywords)
+        if hits>=2:candidates.append((hits,-len(passage),-start,offsets[start],passage))
+    if not candidates:return None
+    *_,start,passage=max(candidates)
+    return start,passage
+
+
 def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_paths=(), max_files=4):
     if not 1 <= max_files <= 8 or not 1 <= max_chars <= 48_000:
         raise ValueError('Invalid context budget')
@@ -93,7 +112,10 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_pa
                 skipped.append({'path': path, 'reason': 'context_budget'})
                 continue
             start = 0
-            if eligible(path) and len(text) > available:
+            section=python_window(text,keywords,available) if path.endswith('.py') and len(text)>available else None
+            if section is not None:
+                start,excerpt=section
+            elif eligible(path) and len(text) > available:
                 # Read a bounded window around relevant implementation identifiers,
                 # including some preceding context, rather than only file headers.
                 low = text.lower()
@@ -101,7 +123,8 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_pa
                 if hits:
                     start = max(0, min(hits) - min(1000, available // 4))
                     start = text.rfind('\n', 0, start) + 1
-            excerpt = text[start:start+available]
+                excerpt=text[start:start+available]
+            else:excerpt=text[:available]
             used += len(excerpt)
             documents.append({'path': path, 'source_url': f'https://github.com/{name}/blob/{commit}/{path}',
                               'sha256': hashlib.sha256(raw).hexdigest(), 'source_bytes': len(raw),
