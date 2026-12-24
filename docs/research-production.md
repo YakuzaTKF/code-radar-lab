@@ -14,6 +14,8 @@ O coletor distribui o orçamento existente entre análise de fontes e leitura de
 
 As tentativas da quarentena voltam à mesma triagem semântica e aos mesmos checks de citações. Uma fonte ausente da rodada não é declarada resolvida. Alteração de revisão encerra o trabalho antigo como substituído; uma nova rejeição pode criar trabalho da nova revisão. A fila não aprova adoção nem reduz limiares.
 
+O histórico de tentativas fica separado da fila ativa, limitado a 5.000 chaves por sete dias. A rotação dos 60 trabalhos ativos não zera o contador. Caminhos que sustentavam consultas atendidas no corpus anterior são priorizados para nova leitura quando a fonte permanece no mesmo commit; essa prioridade não preserva uma aprovação antiga nem dispensa a triagem atual.
+
 ## Cache e rastreabilidade
 
 Árvores e contextos do cache são comprimidos sem perda, com leitura compatível com snapshots anteriores. O teto de 1,4 MB permanece; bytes reconstruíveis ainda podem ser eliminados quando necessário. Arquivos arquivados continuam preservados separadamente. A descompressão verifica tamanho, término do fluxo e dados extras.
