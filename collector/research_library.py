@@ -270,7 +270,11 @@ def feedback_event(index,event):
     summary=event.get('summary','')
     if not isinstance(summary,str) or len(summary)>800 or SECRET.search(summary) or INJECTION.search(summary):
         raise ValueError('Invalid feedback summary')
-    return {k:event[k] for k in ('id','profile','pillar','card_id','source_commit','consultation_id','observed_at','outcome','evidence')} | {
+    trial={}
+    if 'trial' in event:
+        from library_trials import validate_trial
+        trial={'trial':validate_trial(event['trial'],index['consumer_repository'])}
+    return trial | {k:event[k] for k in ('id','profile','pillar','card_id','source_commit','consultation_id','observed_at','outcome','evidence')} | {
         'summary':summary,
         'verification':'agent_report_not_independent_verification','benefit_verified':False}
 

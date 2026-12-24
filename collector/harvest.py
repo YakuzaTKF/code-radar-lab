@@ -25,6 +25,7 @@ from diagnostics import failure_record, validate_source
 from department import measurements
 from evolution import gap_weight
 from research_library import build_index, pillar_index
+from library_trials import paired_trials
 from library_maturity import validate_targets, targeted_order, library_health, task_questions
 
 
@@ -370,7 +371,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
 
 
 def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
-            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None, previous_libraries=None, task_documents=None):
+            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None, previous_libraries=None, task_documents=None, library_feedback=None):
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
@@ -415,6 +416,7 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
         citation_rejections+=len(rejected)
         files[path]=index
         files['data/profiles/'+profile['id']+'/library-health.json']=health
+        files['data/profiles/'+profile['id']+'/library-task-outcomes.json']=paired_trials(index,(library_feedback or {}).get(profile['id'],{}))
         document=(task_documents or {}).get(profile['id'])
         if document is not None:
             files['data/profiles/'+profile['id']+'/library-task-evaluation.json']=task_questions(index,document,task_encoder)
@@ -505,6 +507,7 @@ def main():
         library_ref=vault.revision() if vault else None
         previous_libraries={p['id']:vault.read('data/profiles/'+p['id']+'/library-index.json',{},ref=library_ref)
                             for p in profiles} if vault else {}
+        library_feedback={p['id']:vault.read('data/profiles/'+p['id']+'/library-feedback.json',{},ref=library_ref) for p in profiles} if vault else {}
         coverage_targets=vault.read('data/research-targets.json',{}) if vault else {}
         task_documents={p['id']:vault.read('data/profiles/'+p['id']+'/library-task-questions.json',{'profile':p['id'],'questions':[]},ref=library_ref) for p in profiles} if vault else {}
         leads = vault.read('data/research-leads.json', []) if vault else []
@@ -546,7 +549,7 @@ def main():
             metrics = vault.read('data/collection-metrics.json', {})
             persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
                     previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context,
-                    consumer_baselines=consumer_baselines, previous_libraries=previous_libraries,task_documents=task_documents)
+                    consumer_baselines=consumer_baselines, previous_libraries=previous_libraries,task_documents=task_documents,library_feedback=library_feedback)
             storage = 'saved_privately'
             heartbeat('saved' if report['stats']['complete'] and report['stats'].get('semantic_filter_available', True) else 'failed')
         # The only normal public log output: aggregate counts, never private identities.

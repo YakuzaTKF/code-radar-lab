@@ -131,3 +131,13 @@ substituem revisão humana independente nem demonstram ganho de programação po
 O ganho de tarefa continua sendo medido com pares executados e os respectivos traces,
 mesma entrada/base, critérios e resultados, usando `library_eval.paired_outcomes`.
 Sem pares reais, benefício permanece não medido; não se converte uma consulta em ganho.
+
+
+O feedback aceita opcionalmente `trial`, com `pair_id`, `arm` (`baseline`/`assisted`),
+`input_commit`, `input_digest`, `checks_digest`, `passed`, `elapsed_ms`, `tokens`
+(opcional, nulo quando desconhecido) e `run_url` de execução GitHub Actions do consumidor.
+Cada braço precisa de um run diferente, mesma entrada/base e mesmos critérios. Os
+relatos entram no evento imutável existente. `library-task-outcomes.json` agrupa pares
+sem atravessar projetos ou pilares; pares incompletos, conflitantes ou sem vínculo
+não geram ganho. Métricas são relatos com vínculo validado, não prova independente de
+execução ou causalidade; registros não substituem conferir a execução original.
