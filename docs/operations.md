@@ -253,3 +253,7 @@ O monitor distingue ausência do cron nativo e cadenciador ativo. Uma execução
 Para parar a cadeia, definir `enabled: false` e integrar: o próximo sucessor lê essa configuração e termina sem enfileirar outro. Uma execução que já leu a versão anterior pode completar uma última tentativa. Para parar imediatamente, desabilitar o workflow e cancelar somente suas execuções ativa/pendente. O cron de `harvest.yml` é independente; desabilitá-lo também se a intenção for pausar toda coleta. Preservar dados, releases, histórico e as permissões restantes.
 
 Referências oficiais: [dispatch com GITHUB_TOKEN](https://docs.github.com/en/actions/concepts/security/github_token), [uso de runners padrão em repositórios públicos](https://docs.github.com/en/actions/concepts/billing-and-usage). A disponibilidade e os limites continuam sendo os do GitHub.
+
+### Reconciliação de atualização do acervo
+
+Uma rejeição HTTP 422 ao avançar a referência Git exige nova leitura: se o commit exato já estiver aplicado, a gravação é confirmada sem repetir a mutação. Se a referência mudou, há no máximo uma reconstrução sobre a nova revisão, somente após comparar árvores completas e comprovar que nenhum arquivo de destino foi alterado. Conflito no mesmo arquivo, árvore truncada, revisão explicitamente fixada ou nova rejeição interrompem a gravação. A atualização continua sem force; falhas não são registradas como sucesso.
