@@ -126,6 +126,23 @@ com resultado, IDs e orçamento do contexto. Usa o modelo local quando disponív
 com modo lexical explícito como fallback. Perguntas reais sem rótulos não recebem
 precisão/recall inventados; resultados inconclusivos e lacunas continuam visíveis.
 
+O resultado inclui `diagnostic`: quantidade de cartões frescos no pilar, cartões que
+contêm os identificadores exigidos e motivo de ausência (`no_fresh_references_in_pillar`,
+`required_identifiers_missing`, `no_matching_passage` ou `context_budget_too_small`).
+`unanswered_pillars` resume as frentes que precisam de mais evidência. Essa observação
+só reprioriza alvos quando o digest do corpus ainda corresponde ao índice lido;
+respeita o mesmo intervalo mínimo de atualização e os orçamentos existentes.
+
+Até oito das 24 hipóteses por projeto reservam leitura semântica para as frentes
+das tarefas configuradas, com diversidade de fontes, desde que já tenham trecho e
+cumpram os gates técnicos. A reserva não dispensa a triagem. Caminhos sustentados
+pelo código coletado no commit exato precedem os primeiros nomes de arquivo com
+palavras relacionadas; testes, fixtures e formulários não servem como implementação.
+Contextos novos usam o formato 3 para renovar a seleção na próxima coleta da fonte.
+
+Na consulta, BM25 e embeddings ranqueiam passagens da fonte. Títulos gerados e metas
+do projeto não fornecem evidência lexical para justificar uma resposta.
+
 Essas são verificações automáticas de evidência e observações de recuperação. Não
 substituem revisão humana independente nem demonstram ganho de programação por IA.
 O ganho de tarefa continua sendo medido com pares executados e os respectivos traces,

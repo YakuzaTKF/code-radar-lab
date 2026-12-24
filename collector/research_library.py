@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import textwrap
 import unicodedata
 from collections import Counter
 
@@ -67,7 +68,7 @@ def validate_index(index, profile):
 def section_passage(text, mechanism):
     """Prefer a complete Python function; never invent missing parent source."""
     try:
-        tree = ast.parse(text)
+        tree = ast.parse(textwrap.dedent(text))
     except (SyntaxError, ValueError, RecursionError):
         return None
     lines = text.splitlines(keepends=True)
@@ -192,14 +193,16 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
     cards=[c for c in index['cards'] if pillar in c['pillars'] and c['policy']==POLICY
            and c.get('status')=='screened_hypothesis' and c.get('evidence')
            and 0 <= (now-utc(c['observed_at'])).total_seconds()<=30*86400]
+    scoped_count=len(cards)
     required = request.get('required_identifiers', [])
     if (not isinstance(required, list) or len(required) > 5
             or any(not isinstance(t, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.:-]{1,99}', t) for t in required)):
         raise ValueError('Invalid required identifiers')
     cards = [c for c in cards if all(re.search(r'(?<![A-Za-z0-9_])' + re.escape(t) + r'(?![A-Za-z0-9_])',
         ' '.join(e['text'] for e in c['evidence'])) for t in required)]
-    text=[' '.join([c['title'],*[n for p,n in zip(c['pillars'],c['need']) if p==pillar],
-                   *(e['text'] for e in c['evidence'])]) for c in cards]
+    # Generated titles and project goals cannot manufacture lexical relevance.
+    # Both retrieval channels must rank actual source passages.
+    text=[' '.join(e['text'] for e in c['evidence']) for c in cards]
     lexical=bm25(question,text); semantic=[None]*len(cards); mode='bm25'
     if encoder and cards:
         try:
@@ -253,6 +256,15 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
     result['chars']=0
     while len(json.dumps(result,ensure_ascii=False))>budget and result['items']:result['items'].pop()
     if not result['items']:result['status']='insufficient_evidence'
+    result['diagnostic']={'scoped_fresh_cards':scoped_count,'identifier_eligible_cards':len(cards),
+        'reason':'references_returned' if result['items'] else 'no_fresh_references_in_pillar' if not scoped_count
+        else 'required_identifiers_missing' if not cards else 'context_budget_too_small' if any(s>0 for s in score)
+        else 'no_matching_passage'}
+    # Diagnostics are part of the same bounded context bundle.
+    while len(json.dumps(result,ensure_ascii=False))>budget and result['items']:result['items'].pop()
+    if not result['items']:
+        result['status']='insufficient_evidence'
+        if result['diagnostic']['reason']=='references_returned':result['diagnostic']['reason']='context_budget_too_small'
     for _ in range(3):result['chars']=len(json.dumps(result,ensure_ascii=False))
     return result
 

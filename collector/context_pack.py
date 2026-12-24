@@ -5,10 +5,11 @@ from pathlib import PurePosixPath
 import re
 from radar import safe_source_path, SourceError, BudgetExhausted
 
-PACK_VERSION = 2
+PACK_VERSION = 3
 CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp', '.sql', '.tf', '.yaml', '.yml'}
 OMIT = {'node_modules', 'vendor', 'dist', 'build', 'target', 'assets', 'media', '.git', 'fixtures', '__snapshots__'}
 SECRET = re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[A-Z0-9]{16}\b')
+TEST_PATH = re.compile(r'(^|/)(tests?|testing|__tests__|t/(?:unit|integration))/|[._](tests?|specs?)\.', re.I)
 
 
 def eligible(path):
@@ -30,7 +31,7 @@ def select(entries, keywords, limit=4, preferred_paths=()):
     def rank(path):
         low = path.lower()
         matches = sum(k.lower() in low for k in keywords)
-        return (-matches, '/test' in '/' + low or '.test.' in low or '.spec.' in low,
+        return (not implementation_document(path, 'implementation'), -matches, bool(TEST_PATH.search(path)),
                 len(PurePosixPath(path).parts), path)
     preferred = {p: i for i, p in enumerate(preferred_paths[:24])}
     ranked = sorted(regular, key=lambda p: (p not in preferred, preferred.get(p, 25), rank(p)))
@@ -39,6 +40,17 @@ def select(entries, keywords, limit=4, preferred_paths=()):
     if tests and limit > 1 and not any(p in tests for p in chosen):
         chosen = chosen[:limit-1] + tests[:1]
     return chosen
+
+
+def implementation_document(path, mechanism):
+    if not eligible(path) or TEST_PATH.search(path):
+        return False
+    parts = PurePosixPath(path).parts
+    if any(p in {'eval', 'fixtures', 'regression', 'benchmarks', 'ISSUE_TEMPLATE'} for p in parts):
+        return False
+    if PurePosixPath(path).suffix.lower() in {'.yaml', '.yml'}:
+        return mechanism == 'delivery-pipeline' and path.startswith('.github/workflows/')
+    return True
 
 
 def symbols(path, text):
@@ -52,6 +64,25 @@ def symbols(path, text):
     pattern = re.compile(r'^\s*(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(fn|function|class|interface|struct|enum|def)\s+([A-Za-z_][A-Za-z_0-9]*)')
     return [{'name': m.group(2), 'line': number, 'kind': m.group(1)}
             for number, line in enumerate(text.splitlines(), 1) if (m := pattern.match(line))][:60]
+
+
+def python_window(text, keywords, budget):
+    """Choose existing complete function bytes, retaining original line offsets."""
+    try:tree=ast.parse(text)
+    except (SyntaxError,ValueError,RecursionError):return None
+    lines=text.splitlines(keepends=True);offsets=[0]
+    for line in lines:offsets.append(offsets[-1]+len(line))
+    candidates=[]
+    for node in ast.walk(tree):
+        if not isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+        start=min([node.lineno,*(d.lineno for d in node.decorator_list)])-1
+        passage=text[offsets[start]:offsets[node.end_lineno]]
+        if not 80<=len(passage)<=budget:continue
+        low=passage.lower();hits=sum(k.lower() in low for k in keywords)
+        if hits>=2:candidates.append((hits,-len(passage),-start,offsets[start],passage))
+    if not candidates:return None
+    *_,start,passage=max(candidates)
+    return start,passage
 
 
 def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_paths=(), max_files=4):
@@ -81,7 +112,10 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_pa
                 skipped.append({'path': path, 'reason': 'context_budget'})
                 continue
             start = 0
-            if eligible(path) and len(text) > available:
+            section=python_window(text,keywords,available) if path.endswith('.py') and len(text)>available else None
+            if section is not None:
+                start,excerpt=section
+            elif eligible(path) and len(text) > available:
                 # Read a bounded window around relevant implementation identifiers,
                 # including some preceding context, rather than only file headers.
                 low = text.lower()
@@ -89,7 +123,8 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_pa
                 if hits:
                     start = max(0, min(hits) - min(1000, available // 4))
                     start = text.rfind('\n', 0, start) + 1
-            excerpt = text[start:start+available]
+                excerpt=text[start:start+available]
+            else:excerpt=text[:available]
             used += len(excerpt)
             documents.append({'path': path, 'source_url': f'https://github.com/{name}/blob/{commit}/{path}',
                               'sha256': hashlib.sha256(raw).hexdigest(), 'source_bytes': len(raw),
