@@ -127,7 +127,8 @@ def assess(repo, paths, profile, now=None):
     reasons = []
     if repo.get('archived') or repo.get('disabled'):
         reasons.append('inactive_repository')
-    if license_id not in profile.get('allowed_licenses', ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC']):
+    from license_policy import RESEARCH_LICENSES
+    if license_id not in profile.get('allowed_licenses', RESEARCH_LICENSES):
         reasons.append('license_requires_review')
     if not license_files:
         reasons.append('missing_root_license')

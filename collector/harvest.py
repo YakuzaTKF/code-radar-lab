@@ -26,6 +26,7 @@ from department import measurements
 from evolution import gap_weight
 from research_library import build_index, pillar_index
 from library_trials import paired_trials
+from license_policy import validate_license_evidence, resolve_license
 from library_maturity import validate_targets, targeted_order, library_health, task_questions
 
 
@@ -87,13 +88,19 @@ def repository_search(client, query, size, page):
 
 
 def ci_evidence(client, name, commit):
-    result = client.get('/repos/' + name + '/commits/' + commit + '/check-runs', {'per_page': 30})
-    runs = result.get('check_runs', [])
+    by_id={};total=0
+    for page in range(1,4):
+        result=client.get('/repos/'+name+'/commits/'+commit+'/check-runs',{'per_page':100,'page':page})
+        batch=result.get('check_runs',[])
+        total=max(total,result.get('total_count',len(batch)))
+        for i,row in enumerate(batch):by_id[row.get('id',(page,i))]=row
+        if len(by_id)>=total or not batch:break
+    runs=list(by_id.values())
     return {'at_commit': commit, 'reported': len(runs),
             'success': sum(r.get('conclusion') == 'success' for r in runs),
             'failed': sum(r.get('conclusion') in ('failure', 'timed_out', 'cancelled', 'action_required') for r in runs),
             'pending': sum(r.get('status') != 'completed' for r in runs),
-            'limited': result.get('total_count', 0) > 30,
+            'limited': total > len(runs),
             'tests_executed_by_collector': False}
 
 
@@ -108,6 +115,7 @@ def analyze(client, name, old):
         raise
     reused = (old.get('commit') == commit and ('entries' in old or 'entries_zlib_base64' in old)
               and old.get('tree_version', TREE_VERSION) == TREE_VERSION)
+    metadata=resolve_license(client,name,commit,metadata,getattr(client,'license_evidence',[]))
     if reused:
         entries = read_entries(old)
         tree_complete = old.get('tree_evidence_complete', True)
@@ -156,7 +164,8 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None):
+    client.license_evidence=validate_license_evidence(license_document or {})
     profiles = validate(catalog)
     leads = leads or []
     validate_inputs(leads, [])
@@ -508,6 +517,7 @@ def main():
         previous_libraries={p['id']:vault.read('data/profiles/'+p['id']+'/library-index.json',{},ref=library_ref)
                             for p in profiles} if vault else {}
         library_feedback={p['id']:vault.read('data/profiles/'+p['id']+'/library-feedback.json',{},ref=library_ref) for p in profiles} if vault else {}
+        license_document=vault.read('data/research-license-evidence.json',{}) if vault else {}
         coverage_targets=vault.read('data/research-targets.json',{}) if vault else {}
         task_documents={p['id']:vault.read('data/profiles/'+p['id']+'/library-task-questions.json',{'profile':p['id'],'questions':[]},ref=library_ref) for p in profiles} if vault else {}
         leads = vault.read('data/research-leads.json', []) if vault else []
@@ -539,7 +549,7 @@ def main():
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
                                           routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page,
                                           knowledge=graph, prior_coverage=prior_coverage, evolution=evolution,
-                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries)
+                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries,license_document=license_document)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')

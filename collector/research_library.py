@@ -102,8 +102,11 @@ def build_index(profile, ideas, snapshots, previous=None, now=None):
     for original in ideas.get('ideas',[]):
         if original.get('semantic_review',{}).get('status')!='relevance_screened': continue
         if original['semantic_review'].get('policy')!=POLICY: continue
-        if set(original.get('blockers',[])) & {'license_requires_review','reference_only_license_review','license_unknown'}:continue
+        if set(original.get('blockers',[])) & {'license_requires_review','license_unknown'}:continue
         snapshot=by_source.get(original['source'],{})
+        from license_policy import reference_terms
+        license_info=snapshot.get('metadata',{}).get('license') or {}
+        if 'reference_only_license_review' in original.get('blockers',[]) and not reference_terms(license_info.get('spdx_id','NOASSERTION'))['recognized']:continue
         pack=snapshot.get('context_pack',{})
         if snapshot.get('commit')!=original['commit'] or pack.get('commit')!=original['commit']:continue
         observed=snapshot.get('observed_at',now.isoformat())
@@ -142,6 +145,8 @@ def build_index(profile, ideas, snapshots, previous=None, now=None):
             'status':'screened_hypothesis','policy':POLICY,'observed_at':observed,
             'archive_path':snapshot.get('archive_path'),'evidence':evidence,
             'license':(snapshot.get('metadata',{}).get('license') or {}).get('spdx_id','NOASSERTION'),
+            'license_conditions':reference_terms(license_info.get('spdx_id','NOASSERTION')),
+            'license_evidence':license_info.get('evidence'),
             'benefit_verified':False,'integration_approved':False})
     cards=sorted(cards,key=lambda c:(c['observed_at'],c['id']),reverse=True)[:300]
     result={'schema_version':VERSION,'profile':identity,'consumer_repository':profile.get('target_repository'),
