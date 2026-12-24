@@ -119,8 +119,11 @@ def validate_inputs(leads, memory):
         if not isinstance(lead, dict):
             raise ValueError('Invalid research lead')
         parts = urlsplit(lead.get('url', ''))
-        if (parts.scheme != 'https' or parts.hostname not in ('github.com', 'x.com', 'arxiv.org')
-                or parts.username or parts.password or parts.port or parts.query or parts.fragment
+        if (parts.scheme != 'https' or parts.hostname not in ('github.com', 'news.ycombinator.com', 'arxiv.org')
+                or parts.username or parts.password or parts.port or parts.fragment
+                or (parts.hostname == 'news.ycombinator.com' and
+                    (parts.path != '/item' or not re.fullmatch(r'id=[1-9][0-9]*', parts.query)))
+                or (parts.hostname != 'news.ycombinator.com' and parts.query)
                 or not parts.path or not REPO.fullmatch(lead.get('source_repo', ''))
                 or lead.get('mechanism') not in MECHANISMS):
             raise ValueError('Invalid research lead')

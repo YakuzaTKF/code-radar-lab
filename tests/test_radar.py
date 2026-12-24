@@ -92,20 +92,6 @@ class RadarTests(unittest.TestCase):
         result = r.assess(self.repo, paths, self.profile, self.now)
         self.assertEqual(result['suggested_paths'], ['src/terminal.py', 'tests/test_terminal.py', 'docs/terminal.md'])
 
-    def test_x_disabled_without_network(self):
-        with patch.object(r, 'request_json') as fetch:
-            r.collect_x({'x': {'enabled': False}}, Path('.'))
-            fetch.assert_not_called()
-
-    def test_x_stores_only_ids_and_links(self):
-        response = {'data': [{'id': '123', 'text': 'private cache unwanted', 'conversation_id': '100',
-                              'entities': {'urls': [{'expanded_url': 'https://github.com/sample/source'}]}}]}
-        with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', {'X_BEARER_TOKEN': 'fake', 'RADAR_PRIVATE_RUN': 'true'}):
-            with patch.object(r, 'request_json', return_value=response):
-                r.collect_x({'x': {'enabled': True, 'queries': ['conversation_id:100']}}, Path(folder))
-                data = (Path(folder) / 'x-signals.json').read_text()
-                self.assertNotIn('private cache unwanted', data)
-                self.assertIn('https://github.com/sample/source', data)
 
 
 if __name__ == '__main__':

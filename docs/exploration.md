@@ -1,6 +1,6 @@
 # Research desk
 
-The collector produces research suggestions, never product changes. It combines focused research with open exploration. It does not call an AI provider, run downloaded software, fetch social posts, or claim semantic understanding of source code.
+The collector produces research suggestions, never product changes. It combines focused research with open exploration. It does not call an AI provider, run downloaded software, execute community content, or treat a social signal as verified implementation evidence.
 
 ## Discovery
 
@@ -15,10 +15,10 @@ Private domains continue to filter focused routing. A mechanism from another dom
 Optional `data/research-leads.json` is a JSON array with at most 30 objects:
 
 ```json
-[{"url":"https://x.com/example/status/123","source_repo":"example/source","mechanism":"durable-state","summary":"A clue to investigate, not a verified claim.","observed_at":"2026-12-23T00:00:00Z"}]
+[{"url":"https://news.ycombinator.com/item?id=123","source_repo":"example/source","mechanism":"durable-state","summary":"A clue to investigate, not a verified claim.","observed_at":"2026-12-23T00:00:00Z"}]
 ```
 
-Allowed origin hosts are github.com, x.com and arxiv.org. URLs cannot contain credentials, ports, query strings or fragments. Only the explicit repository name enters discovery; the public-source gate still applies. The origin URL and summary are never executed, fetched or sent to public search. Lead freshness is 30 days. A social comment is provenance, not corroboration. Missing or oversized source evidence stays unresolved.
+Allowed origin hosts are github.com, news.ycombinator.com and arxiv.org. URLs cannot contain credentials, ports or fragments. Hacker News links must have exactly the form `https://news.ycombinator.com/item?id=<positive integer>`; other hosts cannot have query strings. The enabled Hacker News adapter also supplies bounded public leads, with manual leads taking priority in the combined 30-lead budget. Only the explicit repository name enters discovery; the public-source gate still applies. The origin URL and summary are never executed, fetched or sent to public search. Lead freshness is 30 days. A social comment is provenance, not corroboration. Missing or oversized source evidence stays unresolved.
 
 Optional `data/research-decisions.json` is an array with at most 200 decisions:
 

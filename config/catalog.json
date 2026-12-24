@@ -255,5 +255,8 @@
   ],
   "exploration": {
     "enabled": true
+  },
+  "hacker_news": {
+    "enabled": true
   }
 }

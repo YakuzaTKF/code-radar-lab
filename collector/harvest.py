@@ -26,6 +26,7 @@ from department import measurements
 from evolution import gap_weight
 from research_library import build_index, pillar_index
 from library_trials import paired_trials
+from community import collect_hacker_news, active_leads
 from license_policy import validate_license_evidence, resolve_license
 from library_maturity import validate_targets, targeted_order, library_health, task_questions
 
@@ -167,7 +168,11 @@ def route(snapshots, profiles):
 def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None, task_evaluations=None):
     client.license_evidence=validate_license_evidence(license_document or {})
     profiles = validate(catalog)
-    leads = leads or []
+    leads = active_leads(leads or [])
+    validate_inputs(leads, [])
+    community = collect_hacker_news(catalog)
+    community['leads'] = community['leads'][:30-len(leads)]
+    leads = [*leads, *community['leads']]
     validate_inputs(leads, [])
     exploration = catalog.get('exploration', {}).get('enabled', False)
     if type(exploration) is not bool:
@@ -176,6 +181,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     previous = previous or {}
     targets=validate_targets(coverage_targets or {}, private_profiles)
     associations, errors, warnings = {}, [], []
+    if community['status'] in ('partial', 'unavailable'):
+        warnings.append({'channel': 'hacker_news', 'warning': 'community_source_' + community['status']})
     seeds = []
     # Private source names are public references, not consumer identities. Never
     # send private queries, pillar text, issue URLs or target repositories to search.
@@ -373,9 +380,11 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
              'search_api_requests': getattr(client, 'search_calls', None),
              'api_budget_remaining': int(remaining()) if remaining() != float('inf') else None,
              'complete': not errors, 'api_requests': client.calls if type(getattr(client, 'calls', None)) is int else None}
+    stats.update({'hacker_news_status': community['status'], 'hacker_news_requests': community['requests'],
+                  'hacker_news_leads': len(community['leads'])})
     stats['context_selection_policy'] = 'balanced_profiles_targeted_evidence_v2'
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,
-              'failures': errors, 'warnings': warnings}
+              'failures': errors, 'warnings': warnings, 'community': community}
     return report, state, snapshots
 
 
@@ -384,6 +393,9 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
+    leads = [*active_leads(leads or []), *report.get('community', {}).get('leads', [])][:30]
+    if report.get('community', {}).get('status') in ('available', 'partial'):
+        files['data/hacker-news-signals.json'] = report['community']
     routes = route(snapshots, profiles)
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
     priorities={identity:{q['request']['pillar'] for q in doc.get('questions',[])}
@@ -528,7 +540,7 @@ def main():
         license_document=vault.read('data/research-license-evidence.json',{}) if vault else {}
         coverage_targets=vault.read('data/research-targets.json',{}) if vault else {}
         task_documents={p['id']:vault.read('data/profiles/'+p['id']+'/library-task-questions.json',{'profile':p['id'],'questions':[]},ref=library_ref) for p in profiles} if vault else {}
-        leads = vault.read('data/research-leads.json', []) if vault else []
+        leads = active_leads(vault.read('data/research-leads.json', []) if vault else [])
         memory = vault.read('data/research-decisions.json', []) if vault else []
         validate_inputs(leads, memory)
         knowledge_context = None

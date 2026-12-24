@@ -60,16 +60,41 @@ O comando legado `radar.py collect` continua disponível para configurações pr
 
 Cada proposta deve indicar uma opção: dependência consolidada, adaptação licenciada ou implementação própria inspirada no conceito. Registre dor atendida, origem, compatibilidade, custo de manutenção e teste de aceite. Pontuação, popularidade e presença de testes não provam utilidade nem segurança. A integração nos consumidores permanece uma mudança revisável.
 
-## X / Twitter
+## Hacker News
 
-Adaptador em `radar.py`, desativado por padrão e fora deste workflow público. Requer credencial, acesso e orçamento no provedor. Pesquisa recente de até sete dias, até três consultas de dez posts, guardando IDs e links. Consultas por `conversation_id` podem localizar respostas recentes. A integração real ainda precisa de validação com credenciais; os testes usam dados sintéticos.
+O complemento usa a API pública oficial do Hacker News, sem token ou assinatura.
+`hacker_news.enabled` no catálogo controla a coleta; está ativo no catálogo público e
+inativo no exemplo genérico. O fluxo principal `harvest.py` e o comando legado
+`radar.py collect` usam o mesmo adaptador em `community.py`.
+
+Por execução, consulta `showstories.json` e inspeciona no máximo os primeiros 30 IDs:
+até 31 requisições anônimas, sem retries, com timeout de 5 segundos e resposta de até
+1 MB por requisição. Esse orçamento é separado da API do GitHub, cujos limites não
+mudam. Não percorre comentários, links externos ou todo o histórico do Hacker News.
+Somente histórias dos últimos sete dias, com link HTTPS direto para um repositório
+GitHub e pelo menos dois termos de um mecanismo técnico, viram pistas de pesquisa.
+Não há filtro por popularidade nem envio de objetivos privados a uma busca externa.
+
+Guarda IDs, links e datas, sem textos de posts, comentários ou perfis. No fluxo principal,
+as pistas entram na descoberta exploratória dentro dos limites existentes; o código,
+a licença e a relevância ainda precisam passar pela triagem normal. No comando legado,
+o complemento gera apenas `hacker-news-signals.json`, sem incorporar essas pistas à busca.
+O acervo privado recebe `data/hacker-news-signals.json`; o catálogo registra status,
+cobertura, requisições e contagens. Falhas do complemento geram avisos e não interrompem
+a coleta GitHub. Dados anteriores de sinais são preservados quando a API está indisponível.
+As pistas manuais têm prioridade no limite combinado de 30. Origens fora das três suportadas
+são ignoradas na leitura, sem apagar ou reescrever o arquivo privado de entrada.
+
+O feed é uma amostra limitada: ausência de pistas não comprova ausência de projetos úteis.
+Posts são referências para investigação; não comprovam alegações técnicas nem autorizam integração.
+Os testes offline usam fixtures; a disponibilidade da API não é garantida pelo código.
 
 ## Documentação oficial
 
 - [GitHub Actions: cobrança e uso](https://docs.github.com/en/actions/concepts/billing-and-usage)
 - [GitHub Actions: escopo do GITHUB_TOKEN](https://docs.github.com/en/actions/concepts/security/github_token)
 - [GitHub API: check-runs](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)
-- [X: busca recente](https://docs.x.com/x-api/posts/search-posts-recent)
+- [Hacker News: API pública oficial](https://github.com/HackerNews/API)
 
 
 ## Coleta contínua e histórico

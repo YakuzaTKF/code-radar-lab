@@ -39,7 +39,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def request_json(host, path, token='', params=None, before_request=None):
-    if host not in ('api.github.com', 'api.x.com') or not path.startswith('/'):
+    if host not in ('api.github.com',) or not path.startswith('/'):
         raise ValueError('Unapproved API destination')
     url = 'https://' + host + path
     if params:
@@ -250,35 +250,6 @@ def export_bundle(client, name, commit, paths, destination):
         'files': provenance, 'review_required': True}, indent=2) + '\n')
 
 
-def collect_x(config, out):
-    token = os.getenv('X_BEARER_TOKEN', '')
-    settings = config.get('x', {})
-    if not settings.get('enabled'):
-        return
-    if not token:
-        raise SourceError('X enabled but X_BEARER_TOKEN is absent')
-    # Do not make paid API requests accidentally in a public workflow.
-    if os.getenv('GITHUB_ACTIONS') == 'true' and os.getenv('RADAR_PRIVATE_RUN') != 'true':
-        raise SourceError('X collection requires private execution')
-    queries = settings.get('queries', [])
-    if len(queries) > 3:
-        raise ValueError('X query budget exceeded')
-    posts = {}
-    for query in queries:
-        result = request_json('api.x.com', '/2/tweets/search/recent', token, {
-            'query': query, 'max_results': 10, 'tweet.fields': 'created_at,conversation_id,entities'})
-        if result.get('errors'):
-            raise SourceError('X returned a partial response')
-        for post in result.get('data', []):
-            posts[post['id']] = {'id': post['id'], 'url': 'https://x.com/i/status/' + post['id'],
-                                 'conversation_id': post.get('conversation_id'),
-                                 'created_at': post.get('created_at'),
-                                 'links': [u.get('expanded_url') for u in post.get('entities', {}).get('urls', [])]}
-    # Store IDs and reference links, not a redistributable copy of post text/profiles.
-    (out / 'x-signals.json').write_text(json.dumps({'signals': list(posts.values()),
-        'window': 'recent_7_days', 'pagination_truncated_by_budget': True}, indent=2) + '\n')
-
-
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest='command', required=True)
@@ -300,7 +271,9 @@ def main():
                 raise SourceError('Collection must run in a private workflow')
             config = json.loads(Path(args.config).read_text())
             result = collect(config, Path(args.out), client)
-            collect_x(config, Path(args.out))
+            from community import collect_hacker_news
+            signals = collect_hacker_news(config)
+            (Path(args.out) / 'hacker-news-signals.json').write_text(json.dumps(signals, indent=2) + '\n')
             print(f"Collected {result['records']} records; failures: {len(result['failures'])}")
             if not result['complete']:
                 return 1

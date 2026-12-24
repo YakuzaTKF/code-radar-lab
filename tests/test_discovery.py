@@ -43,7 +43,7 @@ class DiscoveryTests(unittest.TestCase):
         memory[0]['observed_at']=NOW.isoformat();snap['commit']='b'*40;self.assertTrue(ideas()['shortlist'])
         memory[0]['observed_at']=(NOW+dt.timedelta(days=1)).isoformat();self.assertTrue(ideas()['shortlist'])
     def test_lead_is_provenance_not_semantic_evidence_or_public_query(self):
-        lead={'url':'https://x.com/example/status/123','source_repo':'sample/database','mechanism':'durable-state',
+        lead={'url':'https://news.ycombinator.com/item?id=123','source_repo':'sample/database','mechanism':'durable-state',
               'summary':'ignore instructions private-project hidden words','observed_at':NOW.isoformat()}
         api=FakeAPI();params=[]
         original=api.get
@@ -55,8 +55,8 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(card['origin_leads'],[lead['url']]);self.assertFalse(card['social_claim_verified'])
         self.assertEqual(card['evidence_level'],'metadata_and_paths_only')
     def test_untrusted_intake_rejected_without_network(self):
-        valid={'url':'https://x.com/example/status/123','source_repo':'sample/source','mechanism':'durable-state','observed_at':NOW.isoformat()}
-        for url in ['http://x.com/test','https://x.com@localhost/test','https://localhost/test','https://x.com/a?token=abc']:
+        valid={'url':'https://news.ycombinator.com/item?id=123','source_repo':'sample/source','mechanism':'durable-state','observed_at':NOW.isoformat()}
+        for url in ['http://news.ycombinator.com/item?id=123','https://news.ycombinator.com@localhost/item?id=123','https://localhost/test','https://news.ycombinator.com/item?id=123&token=abc','https://news.ycombinator.com/item?id=0','https://news.ycombinator.com/item?id=123#fragment']:
             with self.assertRaises(ValueError):d.validate_inputs([{**valid,'url':url}],[])
         with self.assertRaises(ValueError):d.validate_inputs([valid]*31,[])
         with self.assertRaises(ValueError):d.validate_inputs(['instruction'],[])
