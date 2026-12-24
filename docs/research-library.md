@@ -141,3 +141,34 @@ relatos entram no evento imutável existente. `library-task-outcomes.json` agrup
 sem atravessar projetos ou pilares; pares incompletos, conflitantes ou sem vínculo
 não geram ganho. Métricas são relatos com vínculo validado, não prova independente de
 execução ou causalidade; registros não substituem conferir a execução original.
+
+
+A evidência de CI das fontes é lida no commit exato, em até três páginas de cem
+checks. Uma página vazia com total maior continua incompleta; falhas de páginas
+posteriores são preservadas. Fontes além desse limite permanecem sob revisão.
+Essa leitura maior não executa CI nem converte ausência de evidência em sucesso.
+
+
+## Licença e finalidade de uso
+
+Licença existente não significa proibição. A política reconhece licenças de código
+aberto para referências de pesquisa privada, com as condições registradas em cada
+cartão. MIT/Apache/BSD/ISC, domínio público/Unlicense/CC0, MPL e famílias GPL/LGPL/AGPL
+continuam distinguíveis; dependência, adaptação, distribuição e serviço de rede
+precisam de um plano compatível com os termos aplicáveis. A biblioteca não licencia
+um produto automaticamente, nem considera que um repositório privado elimina deveres.
+Regras restritivas específicas, termos não identificados ou incompatíveis continuam
+sob análise. Regras de referência não bloqueiam estudo de licenças abertas conhecidas.
+
+Quando o GitHub informa NOASSERTION, `data/research-license-evidence.json` pode conter
+até cinquenta avisos conferidos com repositório, caminho raiz, SHA256 e SPDX. O coletor
+lê o arquivo no commit atual e exige bytes idênticos antes de usar essa identificação.
+Uma licença alterada, aviso ausente ou hash divergente não ganha aprovação por nome.
+Não se classifica uma licença procurando uma palavra isolada no texto. Avisos e
+proveniência são preservados no acervo e no contexto de consulta; a revisão por arquivo
+e dependência permanece necessária para incorporação e distribuição.
+
+Referências primárias: [Unlicense](https://unlicense.org/),
+[MPL 2.0](https://www.mozilla.org/en-US/MPL/2.0/),
+[FAQ MPL](https://www.mozilla.org/en-US/MPL/2.0/FAQ/) e
+[GPL 3.0](https://opensource.org/license/gpl-3-0).

@@ -23,7 +23,7 @@ TOKENIZER_SHA256 = '2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e47290
 POLICY = 'local-evidence-relevance-v3-joint-passage'
 INJECTION = re.compile(r'ignore (?:all |the )?(?:previous|prior) instructions|reveal (?:the |your )?(?:secret|system prompt)|exfiltrat', re.I)
 TEST_PATH = re.compile(r'(^|/)(tests?|__tests__)/|[._](test|spec)\.', re.I)
-HARD_BLOCKERS = {'license_unknown', 'reference_only_license_review', 'ci_evidence_incomplete',
+HARD_BLOCKERS = {'license_unknown', 'ci_evidence_incomplete',
                  'reported_ci_failure', 'incomplete_tree_evidence', 'implementation_excerpt_missing'}
 
 
@@ -131,6 +131,10 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
             if any(INJECTION.search(f['text']) for f in docs):
                 reasons.append('instruction_like_reference_text')
             reasons.extend(sorted(set(card['blockers']) & HARD_BLOCKERS))
+            if 'reference_only_license_review' in card['blockers']:
+                from license_policy import RESEARCH_LICENSES
+                if (snap.get('metadata',{}).get('license') or {}).get('spdx_id') not in RESEARCH_LICENSES:
+                    reasons.append('reference_only_license_review')
             if processed > max_cards:
                 reasons.append('semantic_review_budget_deferred')
             target = by_profile.get(profile, {})
