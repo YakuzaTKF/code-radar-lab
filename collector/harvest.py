@@ -357,7 +357,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 retry = retries.get(snap['source'])
                 retry_paths = reinvestigation_paths(retry, snap, previous.get(snap['source'], {})) if retry else []
                 preferred_by_source[snap['source']] = list(dict.fromkeys(
-                    retained+urgent+retry_paths+hints+evidence_paths(related, mechanism_cache[snap['source']])))[:24]
+                    retained+hints+urgent+retry_paths+evidence_paths(related, mechanism_cache[snap['source']])))[:24]
             for profile_id, records in [*channels.items(), *private_routes.items()]:
                 for item in records:
                     if item['status'] == 'candidate':
