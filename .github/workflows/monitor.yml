@@ -1,7 +1,7 @@
 name: Research health and recovery watchdog
 on:
   schedule:
-    - cron: '9,24,39,54 * * * *'
+    - cron: '6,21,36,51 * * * *'
   workflow_dispatch:
   workflow_run:
     workflows: ['Discover and package public sources']

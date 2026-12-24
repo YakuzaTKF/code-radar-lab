@@ -72,7 +72,7 @@ continuam medindo somente seus contratos e não comprovam benefício de código 
 
 ## Continuidade e limites
 
-A agenda de coleta continua nos minutos 02, 17, 32 e 47. O monitor também é acionado
+A agenda de coleta continua nos minutos 13, 28, 43 e 58. O monitor também é acionado
 após a conclusão de uma coleta na branch padrão, além da sua agenda independente.
 Ele usa checkout da branch padrão e não executa artifacts ou código da rodada.
 Isso melhora o acompanhamento de uma execução observada; não garante que o GitHub

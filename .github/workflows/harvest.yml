@@ -1,7 +1,7 @@
 name: Discover and package public sources
 on:
   schedule:
-    - cron: '2,17,32,47 * * * *'
+    - cron: '13,28,43,58 * * * *'
   workflow_dispatch:
     inputs:
       require_storage:

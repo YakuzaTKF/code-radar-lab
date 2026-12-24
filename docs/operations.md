@@ -31,7 +31,7 @@ Para persistência, configure estes **Actions secrets** no coletor:
 
 O `GITHUB_TOKEN` do runner consulta apenas fontes públicas. A credencial do armazém é usada pelo cliente de persistência; não é fornecida aos projetos minerados. O armazém deve ser privado e conter `profiles.json`, no formato de `config/profiles.example.json`. O campo opcional `target_repository` documenta o consumidor, sem conceder acesso ou escrever nele.
 
-Sem os secrets, a execução manual pode fazer uma pesquisa de verificação: gera contagens e descarta resultados temporários. **Ela não salva no armazém nem faz análise incremental entre rodadas.** O agendamento diário exige persistência e termina com erro se ela não estiver configurada; nunca informa uma gravação que não ocorreu.
+Sem os secrets, a execução manual pode fazer uma pesquisa de verificação: gera contagens e descarta resultados temporários. **Ela não salva no armazém nem faz análise incremental entre rodadas.** O agendamento a cada quinze minutos exige persistência e termina com erro se ela não estiver configurada; nunca informa uma gravação que não ocorreu.
 
 Os workflows que recebem a credencial executam apenas no branch padrão, por `schedule` ou `workflow_dispatch`; não executam em PRs. Alterações no código e nos workflows desse branch precisam de revisão por quem administra o coletor.
 
@@ -74,7 +74,7 @@ Adaptador em `radar.py`, desativado por padrão e fora deste workflow público. 
 
 ## Coleta contínua e histórico
 
-A rotina verifica a cota nos minutos 02, 17, 32 e 47 de cada hora. Sem cota suficiente, sai sem substituir os dados salvos. O limite efetivo é a cota primária disponível do token do GitHub, consultada ao iniciar, com até mil tentativas HTTP nessa cota por rodada, incluindo retries. As buscas sempre incluem a primeira página e, quando há resultados suficientes, acrescentam uma página rotativa válida. Usam o limite separado informado pelo GitHub, com espaçamento entre chamadas; o total de chamadas pode incluir também buscas e a consulta gratuita de cota. Não há uma franquia diária fixa configurada: as cotas são por hora. A coleta usa até 100 resultados por consulta e alterna páginas por hora. Referências revisitadas há menos de uma hora não tomam a frente de fontes ainda não analisadas. Fontes novas e antigas entram numa fila preservada; lotes de 15 análises alternam com até quatro novos contextos, evitando gastar toda a cota só em metadados. O motor continua enquanto houver trabalho elegível e cota. Guardas de 500 fontes e 96 seleções de contexto limitam memória e execução; não são promessas de volume. O GitHub pode atrasar ou omitir agendamentos.
+A rotina verifica a cota nos minutos 13, 28, 43 e 58 de cada hora. Sem cota suficiente, sai sem substituir os dados salvos. O limite efetivo é a cota primária disponível do token do GitHub, consultada ao iniciar, com até mil tentativas HTTP nessa cota por rodada, incluindo retries. As buscas sempre incluem a primeira página e, quando há resultados suficientes, acrescentam uma página rotativa válida. Usam o limite separado informado pelo GitHub, com espaçamento entre chamadas; o total de chamadas pode incluir também buscas e a consulta gratuita de cota. Não há uma franquia diária fixa configurada: as cotas são por hora. A coleta usa até 100 resultados por consulta e alterna páginas por hora. Referências revisitadas há menos de uma hora não tomam a frente de fontes ainda não analisadas. Fontes novas e antigas entram numa fila preservada; lotes de 15 análises alternam com até quatro novos contextos, evitando gastar toda a cota só em metadados. O motor continua enquanto houver trabalho elegível e cota. Guardas de 500 fontes e 96 seleções de contexto limitam memória e execução; não são promessas de volume. O GitHub pode atrasar ou omitir agendamentos.
 
 Quando a cota acaba, o trabalho restante é adiado explicitamente, sem tentar furar o limite nem transformar o adiamento em erro de fonte. Pacotes interrompidos por cota não são apresentados como completos. As três sugestões para o proprietário permanecem separadas do volume coletado. Não há expansão de credenciais, serviços pagos ou execução de código minerado.
 
@@ -129,7 +129,7 @@ um arquivo de mesmo caminho tenha mudado depois.
 O workflow `Research health and recovery watchdog` tem agenda independente a cada
 15 minutos. Ele detecta ausência de heartbeat por 90 minutos, execução presa por
 30 minutos, falha recente, acervo sem gravação por três horas (exceto espera de cota),
-queda de rendimento e problemas de integridade. Revalida a leitura de um checkpoint
+queda de rendimento e problemas de integridade. Confere separadamente o último evento `schedule`: ausência de evento ou mais de 45 minutos sem disparo automático gera alerta, mesmo após coleta manual bem-sucedida ou espera de cota. Revalida a leitura de um checkpoint
 em memória sem mover o ponteiro. Grava detalhes privados em `data/monitor-status.json`
 e termina com erro se houver alertas; os logs públicos têm apenas contagens. As
 notificações de workflow dependem das preferências de Actions da conta; não foi
@@ -202,3 +202,10 @@ mesma transação; corrupção só do ponteiro pode ser reparada com pausa de ap
 O ensaio de recuperação também confere uma amostra de evidência comprimida, seu
 hash, fonte e commit na revisão preservada. Não é uma auditoria integral do acervo,
 nem uma cópia externa independente do GitHub.
+
+
+### Recuperar o gatilho de agenda
+
+Workflow ativo e coleta manual bem-sucedida não comprovam disparo automático. Em ausência de eventos `schedule`, conferir fila e execuções, renovar os minutos do cron na branch padrão e acompanhar uma execução natural. A agenda permanece a cada quinze minutos; a coleta usa os minutos 13, 28, 43 e 58, e o monitor 06, 21, 36 e 51. O monitor também roda após cada coleta. A renovação não comprova a causa exata da interrupção nem garante pontualidade do GitHub. [Procedimento oficial](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows#scheduled-workflow-stopped-running).
+
+A operação é contínua por rodadas finitas. Mantém timeout de vinte minutos, concorrência serial e o orçamento de API existente; cota esgotada preserva o acervo. Não se transforma em loop sem limite, outro serviço ou aumento de custo. Se o próprio GitHub não criar os eventos de coleta e monitor, a supervisão interna também não executa: nenhuma execução manual pode ser apresentada como comprovação de regularidade automática.
