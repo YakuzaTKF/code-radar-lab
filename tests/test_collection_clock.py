@@ -71,6 +71,22 @@ class CadenceTests(unittest.TestCase):
         Quota('test').quota(timer.now,timer.wait,NOW+4500)
         self.assertEqual(timer.value,NOW+1803);self.assertLessEqual(max(timer.waits),60)
 
+    def test_inline_saved_run_can_supersede_an_older_failure_only_for_itself(self):
+        now=dt.datetime.fromtimestamp(NOW,dt.timezone.utc)
+        active={**run(60,'in_progress'),'id':42}
+        failed={**run(1000),'id':41,'conclusion':'failure'}
+        heartbeat={'observed_at':now.isoformat(),'status':'saved','run_id':'42'}
+        metrics={'last_run':now.isoformat()}
+        result=assess_health(heartbeat,metrics,True,[active,failed],now,self_check_run_id='42')
+        self.assertNotIn('latest_collection_failed',result['alerts'])
+        for current in (None,'99'):
+            result=assess_health(heartbeat,metrics,True,[active,failed],now,self_check_run_id=current)
+            self.assertIn('latest_collection_failed',result['alerts'])
+        heartbeat['status']='failed'
+        result=assess_health(heartbeat,metrics,True,[active,failed],now,self_check_run_id='42')
+        self.assertIn('collector_reported_failure',result['alerts'])
+        self.assertIn('latest_collection_failed',result['alerts'])
+
     def test_live_clock_is_distinguished_from_failed_native_cron(self):
         now=dt.datetime.fromtimestamp(NOW,dt.timezone.utc)
         heartbeat={'observed_at':now.isoformat(),'status':'saved'}
