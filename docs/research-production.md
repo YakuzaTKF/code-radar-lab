@@ -16,6 +16,8 @@ As tentativas da quarentena voltam à mesma triagem semântica e aos mesmos chec
 
 O histórico de tentativas fica separado da fila ativa, limitado a 5.000 chaves por sete dias. A rotação dos 60 trabalhos ativos não zera o contador. Caminhos que sustentavam consultas atendidas no corpus anterior são priorizados para nova leitura quando a fonte permanece no mesmo commit; essa prioridade não preserva uma aprovação antiga nem dispensa a triagem atual.
 
+Um pedido explícito de caminhos posterior à última observação da fonte pode aprofundar uma análise recente quando esses arquivos ainda não estão no contexto. Após a nova observação, ou se os arquivos já estiverem presentes, a prioridade excepcional termina. A regra não remove o cooldown de uma fonte vazia ou indisponível.
+
 ## Cache e rastreabilidade
 
 Árvores e contextos do cache são comprimidos sem perda, com leitura compatível com snapshots anteriores. O teto de 1,4 MB permanece; bytes reconstruíveis ainda podem ser eliminados quando necessário. Arquivos arquivados continuam preservados separadamente. A descompressão verifica tamanho, término do fluxo e dados extras.

@@ -30,6 +30,17 @@ class MaturityTests(unittest.TestCase):
         self.assertEqual(targeted_order(names,[t],{},recent,NOW),names)
         self.assertEqual(len(targeted_order(names,[t],{}, {},NOW)),len(names))
 
+    def test_new_path_request_can_deepen_recent_analysis_once(self):
+        names=['sample/other','sample/source'];target=self.target()
+        previous={'sample/source':{'observed_at':(NOW-dt.timedelta(minutes=5)).isoformat(),
+                                  'context_pack':{'files':[{'path':'src/other.py'}]}}}
+        self.assertEqual(targeted_order(names,[target],{},previous,NOW)[0],'sample/source')
+        previous['sample/source']['observed_at']=NOW.isoformat()
+        self.assertEqual(targeted_order(names,[target],{},previous,NOW),names)
+        previous['sample/source']['observed_at']=(NOW-dt.timedelta(minutes=5)).isoformat()
+        previous['sample/source']['context_pack']['files'].append({'path':'src/checkpoint.py'})
+        self.assertEqual(targeted_order(names,[target],{},previous,NOW),names)
+
     def test_cumulative_health_does_not_confuse_empty_round_with_empty_library(self):
         out=library_health(index(),[],NOW)
         self.assertEqual(out['pillars'][0]['references'],1)
