@@ -79,15 +79,15 @@ def bounded_cache(state, max_bytes=1_400_000):
 
     Full evidence is archived separately before this cache is committed.
     """
-    from research_state import compact_state
-    compact = compact_state(state)
+    from research_state import compress_contexts
+    compact = compress_contexts(state)
     sizes = {n: len(json.dumps(v, ensure_ascii=False).encode()) for n, v in compact.items()}
     total = sum(sizes.values())
     for name in sorted(compact, key=lambda n: (compact[n].get('observed_at', ''), n)):
         if total <= max_bytes:
             break
         item = compact[name]
-        if 'entries_zlib_base64' not in item and 'context_pack' not in item:
+        if 'entries_zlib_base64' not in item and 'context_zlib_base64' not in item:
             continue
         marker = {k: item[k] for k in ('source', 'commit', 'observed_at', 'archive_path', 'routed_profiles') if k in item}
         compact[name] = marker
@@ -141,6 +141,11 @@ def collection_metrics(previous, stats, source_count, now=None):
                        'new_context_packs': stats.get('new_context_packs', 0),
                        'semantic_accepted': stats.get('semantic_accepted', 0),
                        'semantic_quarantined': stats.get('semantic_quarantined', 0),
+                       'new_evidence_identities': stats.get('new_evidence_identities', 0),
+                       'newly_answered_tasks': stats.get('newly_answered_tasks', 0),
+                       'task_regressions': stats.get('task_regressions', 0),
+                       'context_core_requests': stats.get('context_core_requests', 0),
+                       'analysis_core_requests': stats.get('analysis_core_requests', 0),
                        'failures': stats['failures'], 'api_requests': stats.get('api_requests') or 0}.items():
         today[key] = today.get(key, 0) + value
     days[day] = today

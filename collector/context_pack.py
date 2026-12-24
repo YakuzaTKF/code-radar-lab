@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 from radar import safe_source_path, SourceError, BudgetExhausted
 
-PACK_VERSION = 4
+PACK_VERSION = 5
 CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp', '.sql', '.tf', '.yaml', '.yml'}
 OMIT = {'node_modules', 'vendor', 'dist', 'build', 'target', 'assets', 'media', '.git', 'fixtures', '__snapshots__'}
 SECRET = re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[A-Z0-9]{16}\b')
@@ -36,10 +36,39 @@ def select(entries, keywords, limit=4, preferred_paths=()):
     preferred = {p: i for i, p in enumerate(preferred_paths[:24])}
     ranked = sorted(regular, key=lambda p: (p not in preferred, preferred.get(p, 25), rank(p)))
     chosen = ranked[:limit]
-    tests = [p for p in ranked if re.search(r'(^|/)(tests?|__tests__)/|[._](test|spec)\.', p)]
+    implementation_stems = {PurePosixPath(p).stem.lower() for p in chosen if not TEST_PATH.search(p)}
+    def test_rank(path):
+        stem = re.sub(r'(^test_|_test$|[._](test|spec)$)', '', PurePosixPath(path).stem.lower())
+        return (stem not in implementation_stems, -sum(s in path.lower() for s in implementation_stems), rank(path))
+    tests = sorted((p for p in ranked if TEST_PATH.search(p)), key=test_rank)
     if tests and limit > 1 and not any(p in tests for p in chosen):
         chosen = chosen[:limit-1] + tests[:1]
     return chosen
+
+
+def local_imports(path, text, entries):
+    """Resolve only existing local Python modules; never fetch or execute dependencies."""
+    if not path.endswith('.py'):
+        return []
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    modules = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.extend(alias.name.replace('.', '/') for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            root = PurePosixPath(path).parent
+            for _ in range(max(0, node.level-1)):
+                root = root.parent
+            module = node.module.replace('.', '/')
+            modules.append(str(root/module) if node.level else module)
+    available = {e['path'] for e in entries if e.get('type') == 'blob'
+                 and e.get('mode') in ('100644', '100755') and e.get('size', 0) <= 150_000
+                 and eligible(e['path'])}
+    candidates = [p for m in modules for p in (m+'.py', m+'/__init__.py', 'src/'+m+'.py')]
+    return list(dict.fromkeys(p for p in candidates if p in available and p != path))[:2]
 
 
 def implementation_document(path, mechanism):
@@ -93,11 +122,19 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_pa
                 and re.match(r'^(license|copying|notice)(\.|$)', e['path'], re.I)]
     if not licenses:
         raise SourceError('Root license unavailable; source packing blocked')
-    chosen = select(entries, keywords, limit=max_files, preferred_paths=preferred_paths)
+    selected = select(entries, keywords, limit=max_files, preferred_paths=preferred_paths)
+    chosen = list(selected)
+    # Reserve two bounded slots for local dependencies in deeper packs.
+    dependency_slots = 2 if max_files == 8 else 0
+    if dependency_slots:
+        tests = [p for p in chosen if TEST_PATH.search(p)]
+        chosen = [p for p in chosen if p not in tests][:max_files-dependency_slots-len(tests[:1])] + tests[:1]
     documents, skipped, used = [], [], 0
     # A bounded reference pack is for review, not a redistributable licensed bundle.
     # Full notices remain in source; export_bundle provides complete license copies.
-    for path in dict.fromkeys(sorted(licenses[:3]) + chosen):
+    queue = list(dict.fromkeys(sorted(licenses[:3]) + chosen))
+    dependency_count = 0
+    for position, path in enumerate(queue):
         try:
             raw = client.file(name, path, commit)
             if len(raw) > 200_000 or b'\0' in raw:
@@ -107,7 +144,17 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_pa
             if SECRET.search(text):
                 skipped.append({'path': path, 'reason': 'credential_pattern'})
                 continue
-            available = min(8_000, max_chars - used)
+            if eligible(path) and dependency_count < dependency_slots:
+                for imported in local_imports(path, text, entries):
+                    if (imported not in queue and dependency_count < dependency_slots
+                            and sum(eligible(p) for p in queue) < max_files):
+                        queue.append(imported)
+                        dependency_count += 1
+            if position == len(queue)-1:
+                capacity = max_files-sum(eligible(p) for p in queue)
+                queue.extend([p for p in selected if p not in queue][:max(0, capacity)])
+            remaining_files = max(1, len(queue)-position)
+            available = min(8_000, max_chars-used, max(1, (max_chars-used)//remaining_files))
             if available <= 0:
                 skipped.append({'path': path, 'reason': 'context_budget'})
                 continue
