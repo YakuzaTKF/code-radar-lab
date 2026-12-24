@@ -176,11 +176,11 @@ class VaultTests(unittest.TestCase):
 
     def test_state_conflict_is_not_retried_or_overwritten(self):
         vault = self.make()
-        responses = [{'object': {'sha': 'head'}}, {'tree': {'sha': 'base'}}, {'sha': 'newtree'}, {'sha': 'newcommit'}, StorageHTTP(422)]
+        responses = [{'object': {'sha': 'head'}}, {'tree': {'sha': 'base'}}, {'sha': 'newtree'}, {'sha': 'newcommit'}, StorageHTTP(422), {'object': {'sha':'head'}}]
         with patch.object(vault, 'call', side_effect=responses) as calls:
             with self.assertRaises(SourceError):
                 vault.save({'data/catalog.json': {}})
-            self.assertEqual(calls.call_count, 5)
+            self.assertEqual(calls.call_count, 6)
 
 
 if __name__ == '__main__':

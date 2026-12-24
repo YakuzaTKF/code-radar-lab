@@ -106,20 +106,38 @@ class Vault:
         if expected_head is not None and head != expected_head:
             raise SourceError('Storage revision conflict')
         base = self.call('GET', self.prefix + '/git/commits/' + head)['tree']['sha']
-        tree = self.call('POST', self.prefix + '/git/trees', {'base_tree': base, 'tree': elements})['sha']
-        commit = self.call('POST', self.prefix + '/git/commits', {
-            'message': 'chore: update private research catalog', 'tree': tree, 'parents': [head]})['sha']
-        try:
-            self.call('PATCH', self.prefix + '/git/refs/heads/' + self.branch, {'sha': commit, 'force': False})
-        except SourceError as error:
-            if isinstance(error, StorageHTTP) and error.status not in (429,500,502,503,504):
-                raise
-            # A lost response may follow a successful ref update. Reconcile by
-            # exact commit identity, without replaying or forcing the write.
-            if self.revision() != commit:
-                raise
-        self.last_saved_revision = commit
-        return len(files)
+        for attempt in range(2):
+            tree = self.call('POST', self.prefix + '/git/trees', {'base_tree': base, 'tree': elements})['sha']
+            commit = self.call('POST', self.prefix + '/git/commits', {
+                'message': 'chore: update private research catalog', 'tree': tree, 'parents': [head]})['sha']
+            try:
+                self.call('PATCH', self.prefix + '/git/refs/heads/' + self.branch, {'sha': commit, 'force': False})
+            except SourceError as error:
+                # Reconcile the exact commit even when a ref rejection follows
+                # an applied update. Never repeat an ambiguous mutation.
+                latest=self.revision()
+                if latest==commit:
+                    self.last_saved_revision=commit
+                    return len(files)
+                if (not isinstance(error,StorageHTTP) or error.status!=422 or attempt
+                        or expected_head is not None or latest==head):raise
+                # A moved head (including a stale read after our prior batch)
+                # may be reconciled only when every target path is unchanged.
+                fresh=self.call('GET',self.prefix+'/git/commits/'+latest)['tree']['sha']
+                before=self.call('GET',self.prefix+'/git/trees/'+base+'?recursive=1')
+                after=self.call('GET',self.prefix+'/git/trees/'+fresh+'?recursive=1')
+                if (before.get('truncated') or after.get('truncated')
+                        or not isinstance(before.get('tree'),list) or not isinstance(after.get('tree'),list)):
+                    raise SourceError('Storage revision conflict') from None
+                def identities(document):
+                    return {r['path']:(r.get('sha'),r.get('mode'),r.get('type')) for r in document.get('tree',[])}
+                old_ids,new_ids=identities(before),identities(after)
+                if any(old_ids.get(path)!=new_ids.get(path) for path in files):
+                    raise SourceError('Storage revision conflict') from None
+                head,base=latest,fresh
+                continue
+            self.last_saved_revision = commit
+            return len(files)
 
 
 class StorageHTTP(SourceError):
