@@ -18,6 +18,8 @@ O histórico de tentativas fica separado da fila ativa, limitado a 5.000 chaves 
 
 Um pedido explícito de caminhos posterior à última observação da fonte pode aprofundar uma análise recente quando esses arquivos ainda não estão no contexto. Após a nova observação, ou se os arquivos já estiverem presentes, a prioridade excepcional termina. A regra não remove o cooldown de uma fonte vazia ou indisponível.
 
+Um empacotamento indisponível é tentado somente uma vez por fonte na mesma rodada. Quando todos os contextos elegíveis da onda anterior já foram tentados, a reserva não utilizada pode voltar à análise de fontes, mantendo até onze chamadas para um próximo pacote. O teto total continua obrigatório. Uma interrupção por cota durante a leitura do CI adia a fonte em vez de publicar uma observação incompleta como nova análise.
+
 ## Cache e rastreabilidade
 
 Árvores e contextos do cache são comprimidos sem perda, com leitura compatível com snapshots anteriores. O teto de 1,4 MB permanece; bytes reconstruíveis ainda podem ser eliminados quando necessário. Arquivos arquivados continuam preservados separadamente. A descompressão verifica tamanho, término do fluxo e dados extras.
