@@ -257,3 +257,5 @@ Referências oficiais: [dispatch com GITHUB_TOKEN](https://docs.github.com/en/ac
 ### Reconciliação de atualização do acervo
 
 Uma rejeição HTTP 422 ao avançar a referência Git exige nova leitura: se o commit exato já estiver aplicado, a gravação é confirmada sem repetir a mutação. Se a referência mudou, há no máximo uma reconstrução sobre a nova revisão, somente após comparar árvores completas e comprovar que nenhum arquivo de destino foi alterado. Conflito no mesmo arquivo, árvore truncada, revisão explicitamente fixada ou nova rejeição interrompem a gravação. A atualização continua sem force; falhas não são registradas como sucesso.
+
+As rodadas despachadas pelo bot do cadenciador também executam o monitor no próprio job, com `always()`, após a coleta e a limpeza temporária. Isso cobre a ausência observada de um evento `workflow_run` posterior. O passo tem timeout de cinco minutos, conserva o resultado de falha anterior e recebe somente permissões de leitura do Actions/conteúdo/checks; os tokens privados já configurados mantêm seus escopos. O cron e os gatilhos anteriores do monitor permanecem como cobertura adicional.
