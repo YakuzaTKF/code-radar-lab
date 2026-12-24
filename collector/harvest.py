@@ -91,6 +91,20 @@ class BudgetGitHub(GitHub):
         # A floor for source bytes, shared with the hard hourly/request ceiling.
         self.context_reserve = int(max(0, self.limit-self.core_calls)*.45) if enabled else 0
 
+    def analysis_capacity(self):
+        with self.lock:
+            reserved = max(0, self.context_reserve-self.phase_calls['context'])
+            return max(0, self.limit-reserved-self.core_calls)
+
+    def reclaim_unused_context_budget(self):
+        """After all available contexts were tried, keep one pack's floor for the next wave."""
+        with self.lock:
+            unused = max(0, self.context_reserve-self.phase_calls['context'])
+            keep = min(11, max(0, self.limit-self.core_calls))
+            reclaimed = max(0, unused-keep)
+            self.context_reserve -= reclaimed
+            return reclaimed
+
 
 def repository_search(client, query, size, page):
     params = {'q': query + ' is:public archived:false', 'per_page': size, 'sort': 'updated', 'page': 1}
@@ -143,6 +157,8 @@ def analyze(client, name, old):
     warnings = [] if tree_complete else ['tree_sampled_with_limits']
     try:
         checks = ci_evidence(client, name, commit)
+    except BudgetExhausted:
+        raise
     except SourceError:
         checks = {'available': False, 'tests_executed_by_collector': False}
         warnings.append('check_runs_unavailable')
@@ -294,6 +310,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     attempted, quota_deferred = set(), set()
     packs, new_pack_count = {}, 0
     same_commit_reuses, rebound_count = 0, 0
+    attempted_packs = set()
+    context_failures, reclaimed_requests = 0, 0
     ranked, mechanism_cache, context_memberships, preferred_by_source = {}, {}, {}, {}
     task_sources = set()
 
@@ -306,6 +324,12 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
         for offset in range(0, len(names), 6):
             if remaining() < 4:
                 break
+            # The preceding wave tried every eligible pending pack. Do not
+            # strand unused reserved calls when all remaining packs failed.
+            if isinstance(client, BudgetGitHub) and client.analysis_capacity() < 4:
+                reclaimed_requests += client.reclaim_unused_context_budget()
+                if client.analysis_capacity() < 4:
+                    break
             wave = names[offset:offset+6]
             if isinstance(client, BudgetGitHub):
                 client.phase = 'analysis'
@@ -374,7 +398,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
             plan = fair_order(plan, context_memberships, [p['id'] for p in private_profiles], now.hour)
             plan.sort(key=lambda name: name not in task_sources)
             for name in plan:
-                if name in packs or len(packs) >= pack_limit:
+                if name in packs or name in attempted_packs or len(packs) >= pack_limit:
                     continue
                 snap = by_name[name]
                 existing = previous.get(name, {}).get('context_pack')
@@ -401,6 +425,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 else:
                     if remaining() < max_files + 3:
                         break
+                    attempted_packs.add(name)
                     try:
                         packs[name] = pack(client, name, snap['commit'], snap['entries'], keywords,
                                            max_chars=48_000 if preferred else 30_000,
@@ -409,6 +434,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                     except BudgetExhausted:
                         break
                     except SourceError:
+                        context_failures += 1
                         warnings.append({'source': name, 'warning': 'context_pack_unavailable'})
                     except (ValueError, KeyError, TypeError, AttributeError) as error:
                         errors.append({'source': name, 'error': failure_record(error, 'context_pack')})
@@ -440,6 +466,9 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
              'analysis_core_requests': getattr(client, 'phase_calls', {}).get('analysis', 0),
              'context_core_requests': getattr(client, 'phase_calls', {}).get('context', 0),
              'context_reserved_requests': getattr(client, 'context_reserve', 0),
+             'context_reservation_reclaimed_requests': reclaimed_requests,
+             'context_pack_attempts': len(attempted_packs),
+             'context_pack_failures': context_failures,
              'collection_elapsed_seconds': round(time.monotonic()-started, 3)})
     stats['context_selection_policy'] = 'reserved_context_task_gaps_reinvestigation_v3'
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,

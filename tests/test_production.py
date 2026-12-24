@@ -79,6 +79,33 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(stats['failures'], 0)
         self.assertGreater(stats['deferred_by_budget'], 0)
 
+    def test_failed_pack_is_attempted_once_and_unused_reserve_is_reclaimed(self):
+        previous = {'sample/source-'+str(i): {'source': 'sample/source-'+str(i)} for i in range(60)}
+        api = BudgetFixture()
+        with patch.object(h, 'pack', side_effect=SourceError('unavailable')) as packing:
+            report, _, _ = h.harvest(api, {'profiles': [{**PROFILE, 'seeds': []}]}, previous,
+                                     max_repos=60, pack_limit=60)
+        names = [call.args[1] for call in packing.call_args_list]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(report['stats']['context_pack_failures'], len(names))
+        self.assertGreater(report['stats']['context_reservation_reclaimed_requests'], 0)
+        self.assertGreater(api.core_calls, 200)
+        self.assertLessEqual(api.core_calls, 225)
+        self.assertEqual(report['stats']['warnings'], len(names))
+
+    def test_quota_cutoff_does_not_publish_source_with_missing_ci_observation(self):
+        api = FakeAPI()
+        original = api.get
+        def get(path, params=None):
+            if path.endswith('/check-runs'):
+                raise BudgetExhausted('quota')
+            return original(path, params)
+        with patch.object(api, 'get', side_effect=get):
+            report, _, snapshots = h.harvest(api, {'profiles': [PROFILE]}, pack_limit=0)
+        self.assertFalse(snapshots)
+        self.assertEqual(report['stats']['failures'], 0)
+        self.assertEqual(report['stats']['deferred_by_budget'], 1)
+
     def test_compressed_context_roundtrip_and_reuse_after_persistence(self):
         api = FakeAPI()
         _, state, _ = h.harvest(api, {'profiles': [PROFILE]})
