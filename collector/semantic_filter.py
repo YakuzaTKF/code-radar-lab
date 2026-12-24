@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import re
 
-from context_pack import eligible
+from context_pack import implementation_document
 from discovery import MECHANISMS, select_diverse
 from research import term_matches
 
@@ -22,7 +22,6 @@ MODEL_SHA256 = '98a01d88b7de996cdea58c32ca71208c09968d143798814b2ea09d3439dc334f
 TOKENIZER_SHA256 = '2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8'
 POLICY = 'local-evidence-relevance-v3-joint-passage'
 INJECTION = re.compile(r'ignore (?:all |the )?(?:previous|prior) instructions|reveal (?:the |your )?(?:secret|system prompt)|exfiltrat', re.I)
-TEST_PATH = re.compile(r'(^|/)(tests?|__tests__)/|[._](test|spec)\.', re.I)
 HARD_BLOCKERS = {'license_unknown', 'ci_evidence_incomplete',
                  'reported_ci_failure', 'incomplete_tree_evidence', 'implementation_excerpt_missing'}
 
@@ -91,17 +90,6 @@ def fragments(text):
     return [' '.join(words[i:i+70]) for i in range(0, len(words), 70)][:8]
 
 
-def implementation_document(path, mechanism):
-    if not eligible(path) or TEST_PATH.search(path):
-        return False
-    parts = Path(path).parts
-    if any(p in {'eval', 'fixtures', 'regression', 'benchmarks', 'ISSUE_TEMPLATE'} for p in parts):
-        return False
-    if Path(path).suffix.lower() in {'.yaml', '.yml'}:
-        return mechanism == 'delivery-pipeline' and path.startswith('.github/workflows/')
-    return True
-
-
 def screen(results, snapshots, profiles, encoder, max_cards=200):
     filtered = {p: {**v, 'ideas':[], 'shortlist':[], 'semantic_policy':POLICY}
                 for p,v in results.items()}
@@ -125,6 +113,8 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
                 reasons.append('implementation_evidence_too_thin')
             terms = MECHANISMS[card['mechanism']]['terms']
             anchored = [f for f in docs if sum(term_matches(t, f['text']) for t in terms) >= 2]
+            required=MECHANISMS[card['mechanism']].get('evidence_terms',[])
+            if required:anchored=[f for f in anchored if any(term_matches(t,f['text']) for t in required)]
             if docs and not anchored:
                 reasons.append('mechanism_implementation_anchors_missing')
             docs = anchored

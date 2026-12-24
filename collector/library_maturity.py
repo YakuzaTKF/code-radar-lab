@@ -4,7 +4,7 @@ import hashlib
 import re
 from context_pack import eligible
 from radar import REPO, SLUG
-from research_library import validate_index, utc
+from research_library import validate_index, utc, digest
 
 
 def validate_targets(document, profiles, now=None):
@@ -25,15 +25,23 @@ def validate_targets(document, profiles, now=None):
     return valid
 
 
-def targeted_order(names, targets, libraries, previous, now, limit=12):
+def targeted_order(names, targets, libraries, previous, now, limit=12, task_evaluations=None):
     """Reserve a bounded lane for empty fronts, without overriding source cooldowns."""
     covered = {(profile, p) for profile, idx in libraries.items() for c in idx.get('cards', [])
         if 0 <= (now-utc(c['observed_at'])).total_seconds() <= 30*86400 for p in c['pillars']}
+    unanswered=set()
+    for profile,doc in (task_evaluations or {}).items():
+        index=libraries.get(profile,{})
+        if (doc.get('profile')!=profile or not index or doc.get('corpus_digest')!=digest(index)
+                or not isinstance(doc.get('cases'),list) or len(doc['cases'])>20):continue
+        unanswered.update((profile,c['pillar']) for c in doc['cases']
+            if c.get('pillar') in index.get('pillars',[]) and c.get('status')=='insufficient_evidence')
     preferred = []
     for row in targets:
         name = row['source']
         observed = previous.get(name, {}).get('observed_at')
-        if ((row['profile'], row['pillar']) not in covered and name in names and name not in preferred
+        if (((row['profile'], row['pillar']) not in covered or (row['profile'],row['pillar']) in unanswered)
+                and name in names and name not in preferred
                 and (not observed or (now-utc(observed)).total_seconds() >= 3600)):
             preferred.append(name)
     preferred = preferred[:min(limit, len(names))]
@@ -101,8 +109,10 @@ def task_questions(index, document, encoder=None, now=None):
         out.append({'id':row['id'],'task_url':row['task_url'],'pillar':req['pillar'],
             'query_hash':digest(req),'status':result['status'],'returned':len(result['items']),
             'card_ids':[c['id'] for c in result['items']],'context_chars':result['chars'],
-            'mode':result['retrieval_mode'],'labels_available':False,'semantic_correctness_verified':False})
+            'mode':result['retrieval_mode'],'diagnostic':result['diagnostic'],
+            'labels_available':False,'semantic_correctness_verified':False})
     return {'schema_version':1,'profile':index['profile'],'corpus_digest':digest(index),'cases':out,
         'case_count':len(out),'questions_derived_from_actual_tasks':True,
+        'unanswered_pillars':sorted({c['pillar'] for c in out if c['status']=='insufficient_evidence'}),
         'precision':None,'recall':None,'ai_task_benefit':None,'human_review_required':False,
         'meaning':'Automatic task-grounded retrieval observation; no independent labels or causal benefit.'}

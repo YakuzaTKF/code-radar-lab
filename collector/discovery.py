@@ -5,7 +5,7 @@ from itertools import combinations
 import re
 from urllib.parse import urlsplit
 
-from context_pack import eligible
+from context_pack import eligible, implementation_document
 from radar import REPO
 from research import term_matches
 
@@ -51,6 +51,21 @@ MECHANISMS = {
 
 # Operation-wide mechanisms; only generic public vocabulary is searched.
 MECHANISMS.update({
+    'test-isolation': {
+        'terms': ['test', 'fixture', 'collect', 'marker', 'select', 'dependency', 'workflow', 'probe', 'download'],
+        'evidence_terms': ['fixture', 'collect', 'marker', 'pytest', 'deselect'],
+        'query': 'test selection lazy fixture setup dependency impact',
+        'idea': 'Estudar seleção de testes e preparação de fixtures somente quando necessárias.',
+        'question': 'Testes rápidos evitam preparação pesada sem remover a qualificação completa?',
+        'experiment': 'Comparar a mesma alteração com seleção focada e suíte completa; medir setup, testes executados e regressões preservadas.'},
+    'media-transfer': {
+        'terms': ['download', 'retry', 'fragment', 'http', 'resume', 'range', 'redirect', 'bytes', 'partial'],
+        'required_terms': ['download', 'http', 'fragment'],
+        'evidence_terms': ['download', 'http', 'fragment'],
+        'query': 'http download retry resume partial response tests',
+        'idea': 'Estudar retomada e verificação de transferências interrompidas.',
+        'question': 'Respostas parciais e tentativas esgotadas mantêm limites e integridade da transferência?',
+        'experiment': 'Usar servidor e fixtures locais para interrupção, resposta parcial e retry; medir tentativas e bytes sem baixar mídia externa.'},
     'incremental-efficiency': {
         'terms': ['cache', 'incremental', 'index', 'query', 'batch', 'memory', 'latency', 'benchmark'],
         'query': 'incremental cache performance benchmark',
@@ -152,17 +167,28 @@ def mechanism_matches(snapshot):
     paths = [e['path'] for e in snapshot['entries'] if e.get('mode') in ('100644', '100755') and eligible(e['path'])]
     meta = snapshot['metadata']
     text = ' '.join([meta.get('description') or '', *meta.get('topics', []), *paths])
+    pack = snapshot.get('context_pack', {})
+    prefix = 'https://github.com/'+snapshot['source']+'/blob/'+snapshot['commit']+'/'
+    documents = {f['path']: f['text'] for f in pack.get('files', [])
+        if pack.get('commit') == snapshot['commit'] and f.get('path') in paths
+        and f.get('source_url') == prefix+f['path'] and isinstance(f.get('text'),str)}
     matches = []
     for key, spec in MECHANISMS.items():
-        hits = [k for k in spec['terms'] if term_matches(k, text)]
-        if len(hits) < 2:
+        anchored = {p: sum(term_matches(k, code) for k in spec['terms'])
+                    for p,code in documents.items() if implementation_document(p,key)}
+        anchored = {p:count for p,count in anchored.items() if count >= 2}
+        hits = [k for k in spec['terms'] if term_matches(k, text)
+                or any(term_matches(k, documents[p]) for p in anchored)]
+        if len(hits) < 2 or (spec.get('required_terms') and not set(hits).intersection(spec['required_terms'])):
             continue
-        evidence = []
-        for path in paths:
-            if any(term_matches(k, path) for k in spec['terms']):
-                evidence.append(path)
-                if len(evidence) == 4:
-                    break
+        # At most four path fallbacks; real collected code takes precedence.
+        # Do not sort or score every path in a large upstream tree.
+        fallback=[]
+        for p in paths:
+            if implementation_document(p,key) and any(term_matches(k,p) for k in spec['terms']):
+                fallback.append(p)
+                if len(fallback)==4:break
+        evidence=list(dict.fromkeys([*sorted(anchored,key=lambda p:-anchored[p]),*fallback]))[:4]
         if evidence:
             matches.append({'id': key, 'terms': hits, 'paths': evidence})
     return matches
@@ -184,7 +210,7 @@ def context_plan(ranked, snapshots, maximum, mechanisms=None):
     return list(dict.fromkeys([*first, *extra, *normal]))[:maximum]
 
 
-def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None):
+def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None, priority_pillars=None, priority_sources=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     memory, leads = memory or [], leads or []
     validate_inputs(leads, memory)
@@ -263,6 +289,25 @@ def opportunities(profiles, snapshots, routes, memory=None, leads=None, now=None
         results[profile['id']] = {'ideas': balanced[:24], 'shortlist': shortlist,
             'suppressed_by_decision': suppressed, 'total_hypotheses': len(cards),
             'semantic_analysis_automated': False, 'product_changes_authorized': False}
+        # Reserve bounded screening slots for actual task fronts; otherwise
+        # metadata-only ranking can starve a newly collected implementation.
+        priorities=set((priority_pillars or {}).get(profile['id'],())) & {p['id'] for p in profile.get('pillars',[])}
+        if priorities:
+            from semantic_filter import HARD_BLOCKERS
+            ready=[c for c in balanced if priorities.intersection(c['project_pillars'])
+                   and c['evidence_level']=='excerpt_available_not_semantically_verified'
+                   and not set(c['blockers']).intersection(HARD_BLOCKERS)]
+            by_id={c['id']:c for c in ready}
+            ordered_ids=fair_order(list(by_id),{c['id']:c['project_pillars'] for c in ready},sorted(priorities),now.hour)
+            wanted={s.lower() for s in (priority_sources or {}).get(profile['id'],())}
+            ordered_ids.sort(key=lambda i:by_id[i]['source'].lower() not in wanted)
+            seen_sources=set();diverse=[]
+            for identity in ordered_ids:
+                source=by_id[identity]['source'].lower()
+                if source not in seen_sources:diverse.append(identity);seen_sources.add(source)
+            preferred=(diverse+[i for i in ordered_ids if i not in diverse])[:8]
+            chosen=[by_id[i] for i in preferred]+[c for c in balanced if c['id'] not in preferred]
+            results[profile['id']]['ideas']=chosen[:24]
     return results
 
 

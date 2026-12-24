@@ -5,10 +5,11 @@ from pathlib import PurePosixPath
 import re
 from radar import safe_source_path, SourceError, BudgetExhausted
 
-PACK_VERSION = 2
+PACK_VERSION = 3
 CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp', '.sql', '.tf', '.yaml', '.yml'}
 OMIT = {'node_modules', 'vendor', 'dist', 'build', 'target', 'assets', 'media', '.git', 'fixtures', '__snapshots__'}
 SECRET = re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[A-Z0-9]{16}\b')
+TEST_PATH = re.compile(r'(^|/)(tests?|testing|__tests__|t/(?:unit|integration))/|[._](tests?|specs?)\.', re.I)
 
 
 def eligible(path):
@@ -30,7 +31,7 @@ def select(entries, keywords, limit=4, preferred_paths=()):
     def rank(path):
         low = path.lower()
         matches = sum(k.lower() in low for k in keywords)
-        return (-matches, '/test' in '/' + low or '.test.' in low or '.spec.' in low,
+        return (not implementation_document(path, 'implementation'), -matches, bool(TEST_PATH.search(path)),
                 len(PurePosixPath(path).parts), path)
     preferred = {p: i for i, p in enumerate(preferred_paths[:24])}
     ranked = sorted(regular, key=lambda p: (p not in preferred, preferred.get(p, 25), rank(p)))
@@ -39,6 +40,17 @@ def select(entries, keywords, limit=4, preferred_paths=()):
     if tests and limit > 1 and not any(p in tests for p in chosen):
         chosen = chosen[:limit-1] + tests[:1]
     return chosen
+
+
+def implementation_document(path, mechanism):
+    if not eligible(path) or TEST_PATH.search(path):
+        return False
+    parts = PurePosixPath(path).parts
+    if any(p in {'eval', 'fixtures', 'regression', 'benchmarks', 'ISSUE_TEMPLATE'} for p in parts):
+        return False
+    if PurePosixPath(path).suffix.lower() in {'.yaml', '.yml'}:
+        return mechanism == 'delivery-pipeline' and path.startswith('.github/workflows/')
+    return True
 
 
 def symbols(path, text):

@@ -164,7 +164,7 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None, task_evaluations=None):
     client.license_evidence=validate_license_evidence(license_document or {})
     profiles = validate(catalog)
     leads = leads or []
@@ -252,9 +252,9 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     ordered = [name for _, band in groupby(ordered, key=freshness)
                for name in fair_order(list(band), memberships,
                                       [p['id'] for p in [*private_profiles, *profiles]], now.hour)]
-    ordered=targeted_order(ordered,targets,previous_libraries or {},previous,now)
+    ordered=targeted_order(ordered,targets,previous_libraries or {},previous,now,task_evaluations=task_evaluations)
     names = select_sources([], ordered, exploratory, previous, max_repos) if exploration or exploratory else ordered[:max_repos]
-    names=targeted_order(names,targets,previous_libraries or {},previous,now)
+    names=targeted_order(names,targets,previous_libraries or {},previous,now,task_evaluations=task_evaluations)
     state = dict(previous)
     for name in associations:
         state.setdefault(name, {'source': name, 'discovered_at': now.isoformat(), 'observed_at': ''})
@@ -380,13 +380,19 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
 
 
 def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
-            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None, previous_libraries=None, task_documents=None, library_feedback=None):
+            previous=None, metrics=None, archive=False, knowledge_context=None, consumer_baselines=None, previous_libraries=None, task_documents=None, library_feedback=None, coverage_targets=None):
     if archive:
         report['stats']['archives_written'] = write_archives(vault, snapshots, previous or {})
     files = {'data/catalog.json': report, 'data/harvest-state.json': bounded_cache(state)}
     routes = route(snapshots, profiles)
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
-    ideas = opportunities(profiles, snapshots, routes, memory=memory, leads=leads)
+    priorities={identity:{q['request']['pillar'] for q in doc.get('questions',[])}
+                for identity,doc in (task_documents or {}).items()}
+    targets=validate_targets(coverage_targets or {},profiles)
+    preferred_sources={p['id']:{t['source'] for t in targets if t['profile']==p['id']
+                       and t['pillar'] in priorities.get(p['id'],())} for p in profiles}
+    ideas = opportunities(profiles, snapshots, routes, memory=memory, leads=leads,
+                          priority_pillars=priorities,priority_sources=preferred_sources)
     semantic_ok = True
     review = None
     if knowledge_context is not None:
@@ -516,6 +522,8 @@ def main():
         library_ref=vault.revision() if vault else None
         previous_libraries={p['id']:vault.read('data/profiles/'+p['id']+'/library-index.json',{},ref=library_ref)
                             for p in profiles} if vault else {}
+        task_evaluations={p['id']:vault.read('data/profiles/'+p['id']+'/library-task-evaluation.json',{},ref=library_ref)
+                          for p in profiles} if vault else {}
         library_feedback={p['id']:vault.read('data/profiles/'+p['id']+'/library-feedback.json',{},ref=library_ref) for p in profiles} if vault else {}
         license_document=vault.read('data/research-license-evidence.json',{}) if vault else {}
         coverage_targets=vault.read('data/research-targets.json',{}) if vault else {}
@@ -549,7 +557,7 @@ def main():
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
                                           routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page,
                                           knowledge=graph, prior_coverage=prior_coverage, evolution=evolution,
-                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries,license_document=license_document)
+                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries,license_document=license_document,task_evaluations=task_evaluations)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
@@ -559,7 +567,7 @@ def main():
             metrics = vault.read('data/collection-metrics.json', {})
             persist(vault, report, state, snapshots, profiles, memory=memory, leads=leads,
                     previous=previous, metrics=metrics, archive=True, knowledge_context=knowledge_context,
-                    consumer_baselines=consumer_baselines, previous_libraries=previous_libraries,task_documents=task_documents,library_feedback=library_feedback)
+                    consumer_baselines=consumer_baselines, previous_libraries=previous_libraries,task_documents=task_documents,library_feedback=library_feedback,coverage_targets=coverage_targets)
             storage = 'saved_privately'
             heartbeat('saved' if report['stats']['complete'] and report['stats'].get('semantic_filter_available', True) else 'failed')
         # The only normal public log output: aggregate counts, never private identities.
