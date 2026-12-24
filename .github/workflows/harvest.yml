@@ -8,6 +8,11 @@ on:
         description: Fail if private storage is not configured
         type: boolean
         default: true
+      api_budget:
+        description: Core request budget (225 sustains four rounds within the hourly quota)
+        type: choice
+        options: ['225', '500', '1000']
+        default: '225'
 permissions:
   contents: read
   checks: read
@@ -49,11 +54,12 @@ jobs:
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
           VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
           REQUIRE_STORAGE: ${{ inputs.require_storage || github.event_name == 'schedule' }}
+          API_BUDGET: ${{ inputs.api_budget || '225' }}
         shell: bash
         run: |
           storage_args=()
           if [ "$REQUIRE_STORAGE" = true ]; then storage_args+=(--require-storage); fi
-          python3 -B collector/harvest.py --catalog config/catalog.json --out .radar-output --max-repos 500 --pack-limit 96 --api-budget 1000 --search-size 100 "${storage_args[@]}"
+          python3 -B collector/harvest.py --catalog config/catalog.json --out .radar-output --max-repos 500 --pack-limit 96 --api-budget "$API_BUDGET" --search-size 100 "${storage_args[@]}"
       - name: Remove transient results
         if: always()
         run: python3 -c 'import shutil; shutil.rmtree(".radar-output", ignore_errors=True)'

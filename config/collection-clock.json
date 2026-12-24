@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "enabled": true,
+  "interval_seconds": 900,
+  "api_budget": 225
+}

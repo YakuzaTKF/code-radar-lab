@@ -14,7 +14,7 @@ from harvest import BudgetGitHub
 from dashboard import summarize
 
 
-def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_schedule=False):
+def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_schedule=False, clock_runs=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     alerts = []
     def age(value):
@@ -39,9 +39,16 @@ def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_sche
     scheduled=[r for r in runs if r.get('event')=='schedule']
     scheduled_ages=[age(r.get('created_at')) for r in scheduled]
     schedule_age=min(scheduled_ages,default=float('inf'))
+    clock_active=any(r.get('head_branch')=='main' and r.get('status')=='in_progress'
+                     and 0<=age(r.get('created_at'))<=80*60 for r in (clock_runs or []))
+    warnings=[]
     if require_schedule:
-        if not scheduled:alerts.append('collector_schedule_not_observed')
-        elif schedule_age>45*60 or schedule_age < -300:alerts.append('collector_schedule_stale')
+        schedule_alert=('collector_schedule_not_observed' if not scheduled else
+                        'collector_schedule_stale' if schedule_age>45*60 or schedule_age < -300 else None)
+        if schedule_alert:
+            if clock_active and 0<=attempt_age<=30*60:warnings.append(schedule_alert)
+            else:alerts.append(schedule_alert)
+        if clock_active and attempt_age>30*60:alerts.append('collector_cadence_stale')
     completed = [r for r in runs if r.get('status') == 'completed' and r.get('conclusion') != 'cancelled']
     if completed and completed[0].get('conclusion') != 'success':
         alerts.append('latest_collection_failed')
@@ -55,6 +62,7 @@ def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_sche
         'last_private_save_age_seconds': max(0, saved_age) if saved_age != float('inf') else None,
         'latest_scheduled_attempt_age_seconds':max(0,schedule_age) if schedule_age!=float('inf') else None,
         'schedule_observation_required':require_schedule,
+        'warnings':warnings,'cadence_clock_active':clock_active,
         'semantic_quality_verified': False}
 
 
@@ -66,6 +74,8 @@ def main():
             raise SourceError('Invalid collector repository')
         runs = GitHub(os.environ.get('GH_TOKEN', '')).get('/repos/' + repo + '/actions/workflows/harvest.yml/runs',
                                                        {'per_page': 100}).get('workflow_runs', [])
+        clock_runs = GitHub(os.environ.get('GH_TOKEN', '')).get('/repos/' + repo + '/actions/workflows/collection-clock.yml/runs',
+                                                       {'per_page': 10}).get('workflow_runs', [])
         knowledge_ok = False
         store = KnowledgeStore(vault)
         try:
@@ -78,7 +88,7 @@ def main():
         except (SourceError, ValueError, TypeError, KeyError):
             pass
         result = assess_health(vault.read('data/collector-heartbeat.json', {}),
-            vault.read('data/collection-metrics.json', {}), knowledge_ok, runs,require_schedule=True)
+            vault.read('data/collection-metrics.json', {}), knowledge_ok, runs,require_schedule=True,clock_runs=clock_runs)
         semantic = vault.read('data/semantic-review.json', {})
         if semantic.get('status') != 'available':
             result['alerts'].append('semantic_filter_unavailable')

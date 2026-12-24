@@ -30,6 +30,7 @@ Este repositório guarda o **código do coletor**. Cada coleta grava resultados 
 | O que conferir | Onde abrir |
 | --- | --- |
 | Execuções, horário, conclusão e contagens | [Actions → coleta](https://github.com/YakuzaTKF/code-radar-lab/actions/workflows/harvest.yml) → execução → resumo `collect` |
+| Cadência contínua e sucessor enfileirado | [Actions → cadenciador](https://github.com/YakuzaTKF/code-radar-lab/actions/workflows/collection-clock.yml) |
 | Integridade, atraso e ensaio de recuperação | [Actions → monitor](https://github.com/YakuzaTKF/code-radar-lab/actions/workflows/monitor.yml) |
 | Última gravação e quantidade acumulada | `data/collection-metrics.json`, no armazém privado |
 | Última tentativa, inclusive espera de cota | `data/collector-heartbeat.json`, no armazém privado |
@@ -38,6 +39,8 @@ Este repositório guarda o **código do coletor**. Cada coleta grava resultados 
 | Sugestões triadas e motivos da quarentena | `data/research-brief.json` e `data/semantic-review.json`, no armazém privado |
 
 Os badges mostram a conclusão da última execução; **não comprovam que ela é recente**. Confira a data e o evento: `workflow_dispatch` é manual, `schedule` é automático. A agenda tenta coletar nos minutos 13, 28, 43 e 58 de cada hora; o GitHub pode atrasar ou omitir disparos. Aguardar cota preserva os dados anteriores.
+
+O [cadenciador](docs/operations.md#cadência-contínua-com-passagem-de-execução) mantém uma execução finita e seu sucessor na fila, acionando a coleta quando completar quinze minutos desde a tentativa anterior. A continuidade passa a ter um gatilho além do cron, que permanece como recuperação. Coleta em andamento ou na fila impede outro disparo observado; a execução real continua serial. O intervalo é uma meta operacional sujeita a fila, API e disponibilidade do Actions.
 
 ### Verificação registrada
 
