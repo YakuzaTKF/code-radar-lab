@@ -103,3 +103,31 @@ Referências de projeto: [LlamaIndex](https://github.com/run-llama/llama_index)
 para contexto pai limitado, [Haystack](https://github.com/deepset-ai/haystack) para fusão,
 e [Ragas](https://github.com/vibrantlabsai/ragas) para avaliação separada. A implementação
 é pequena e própria; esses frameworks não foram adicionados como dependências.
+
+
+## Maturidade automática e cobertura dirigida
+
+O coletor lê `data/research-targets.json` do acervo privado: até cem alvos com
+`profile`, `pillar`, `source`, `paths` e `observed_at`. São referências públicas e
+caminhos de implementação, não consultas derivadas dos textos privados. Alvos vencem
+em trinta dias. Uma faixa de até doze fontes por rodada prioriza pilares sem cartões
+frescos, respeitando cooldown, cotas, limite de fontes e triagem existente. Os caminhos
+precisam existir na árvore e passar pelos filtros normais; o alvo não aprova a fonte.
+
+Cada projeto recebe `library-health.json`: cobertura acumulada ainda válida, diversidade
+de fontes e auditoria de texto/linha/hash contra os snapshots desta rodada. Cartões
+com citação divergente ficam fora do índice de consulta, mas o registro da rejeição
+permanece. Referências retidas de outra rodada são marcadas como não rechecadas agora;
+ninguém declara verificação de um arquivo que não leu.
+
+`library-task-questions.json` guarda até vinte perguntas por projeto ligadas a issues,
+PRs ou commits reais do próprio consumidor. A coleta produz `library-task-evaluation.json`
+com resultado, IDs e orçamento do contexto. Usa o modelo local quando disponível,
+com modo lexical explícito como fallback. Perguntas reais sem rótulos não recebem
+precisão/recall inventados; resultados inconclusivos e lacunas continuam visíveis.
+
+Essas são verificações automáticas de evidência e observações de recuperação. Não
+substituem revisão humana independente nem demonstram ganho de programação por IA.
+O ganho de tarefa continua sendo medido com pares executados e os respectivos traces,
+mesma entrada/base, critérios e resultados, usando `library_eval.paired_outcomes`.
+Sem pares reais, benefício permanece não medido; não se converte uma consulta em ganho.

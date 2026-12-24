@@ -201,7 +201,8 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(report['stats']['analyzed'], 120)
         self.assertEqual(report['stats']['packs'], 24)
         self.assertEqual(report['stats']['archives_written'], 120)
-        self.assertEqual(len(store.batches), 7)
+        # Five per-profile library-health documents add one bounded batch.
+        self.assertEqual(len(store.batches), 8)
 
     def test_quota_ends_normally_with_backlog_and_no_partial_pack(self):
         class Metered:
