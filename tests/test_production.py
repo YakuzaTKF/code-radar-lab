@@ -11,7 +11,7 @@ import context_pack as cp
 import harvest as h
 from collection import bounded_cache
 from production import (unanswered_scopes, priority_paths, reinvestigation_queue,
-                        retry_lane, reinvestigation_paths, productivity)
+                        retry_lane, reinvestigation_paths, productivity, task_reference_paths)
 from radar import BudgetExhausted, SourceError
 from research_library import digest
 from research_state import expand_contexts
@@ -125,6 +125,26 @@ class ProductionTests(unittest.TestCase):
         card['profile'] = p['id']
         card['semantic_review'] = {'status': 'quarantined', 'reasons': [reason]}
         return p, card, snap
+
+    def test_answered_task_paths_require_exact_revision_and_current_corpus(self):
+        idx = index()
+        doc = {'profile': 'one', 'corpus_digest': digest(idx), 'cases': [
+            {'status': 'references_available', 'card_ids': [idx['cards'][0]['id']]}]}
+        self.assertEqual(task_reference_paths({'one': idx}, {'one': doc}, 'sample/source', 'a'*40), ['src/checkpoint.py'])
+        self.assertFalse(task_reference_paths({'one': idx}, {'one': doc}, 'sample/source', 'b'*40))
+        self.assertFalse(task_reference_paths({'one': idx}, {'one': {**doc, 'corpus_digest': 'old'}}, 'sample/source', 'a'*40))
+
+    def test_retry_attempt_history_survives_active_queue_rotation(self):
+        p, card, snap = self.quarantined()
+        review = {'quarantined': [card]}
+        doc = reinvestigation_queue(review, {}, [p], now=NOW)
+        key = doc['items'][0]['key']
+        snap['reinvestigation_key'] = key
+        doc = reinvestigation_queue(review, doc, [p], [snap], now=NOW)
+        self.assertEqual(doc['attempt_history'][key]['attempts'], 1)
+        rotated = {**doc, 'items': []}
+        restored = reinvestigation_queue(review, rotated, [p], now=NOW)
+        self.assertEqual(restored['items'][0]['attempts'], 1)
 
     def test_retry_limit_cooldown_and_revision_identity(self):
         p, card, snap = self.quarantined()

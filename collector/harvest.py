@@ -32,7 +32,7 @@ from refresh import reuse_context
 from license_policy import validate_license_evidence, resolve_license
 from library_maturity import validate_targets, targeted_order, library_health, task_questions
 from production import (unanswered_scopes, retry_lane, priority_paths, reinvestigation_paths,
-                        reinvestigation_queue, productivity)
+                        reinvestigation_queue, productivity, task_reference_paths)
 from research_state import expand_contexts
 
 
@@ -295,6 +295,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
     packs, new_pack_count = {}, 0
     same_commit_reuses, rebound_count = 0, 0
     ranked, mechanism_cache, context_memberships, preferred_by_source = {}, {}, {}, {}
+    task_sources = set()
 
     def remaining():
         return client.limit - getattr(client, 'core_calls', client.calls) if type(getattr(client, 'calls', None)) is int and hasattr(client, 'limit') else float('inf')
@@ -350,10 +351,13 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 scoped = {pid: [r for r in rows if r['source']==snap['source']]
                           for pid, rows in private_routes.items()}
                 urgent = priority_paths(scoped, unanswered)
+                retained = task_reference_paths(previous_libraries, task_evaluations, snap['source'], snap['commit'])
+                if retained or urgent:
+                    task_sources.add(snap['source'])
                 retry = retries.get(snap['source'])
                 retry_paths = reinvestigation_paths(retry, snap, previous.get(snap['source'], {})) if retry else []
                 preferred_by_source[snap['source']] = list(dict.fromkeys(
-                    urgent+retry_paths+hints+evidence_paths(related, mechanism_cache[snap['source']])))[:24]
+                    retained+urgent+retry_paths+hints+evidence_paths(related, mechanism_cache[snap['source']])))[:24]
             for profile_id, records in [*channels.items(), *private_routes.items()]:
                 for item in records:
                     if item['status'] == 'candidate':
@@ -368,6 +372,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 client.phase = 'context'
             plan = context_plan(ranked, snapshots, len(snapshots), mechanisms=mechanism_cache)
             plan = fair_order(plan, context_memberships, [p['id'] for p in private_profiles], now.hour)
+            plan.sort(key=lambda name: name not in task_sources)
             for name in plan:
                 if name in packs or len(packs) >= pack_limit:
                     continue
