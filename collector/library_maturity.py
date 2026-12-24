@@ -41,9 +41,12 @@ def targeted_order(names, targets, libraries, previous, now, limit=12, task_eval
     for row in targets:
         name = row['source']
         observed = previous.get(name, {}).get('observed_at')
+        existing_paths = {f['path'] for f in previous.get(name, {}).get('context_pack', {}).get('files', [])}
+        newer_path_request = (bool(observed) and utc(row['observed_at']) > utc(observed)
+                              and not set(row['paths']).issubset(existing_paths))
         if (((row['profile'], row['pillar']) not in covered or (row['profile'],row['pillar']) in unanswered)
                 and name in names and name not in preferred
-                and (not observed or (now-utc(observed)).total_seconds() >= 3600)):
+                and (not observed or (now-utc(observed)).total_seconds() >= 3600 or newer_path_request)):
             preferred.append(name)
     preferred = preferred[:min(limit, len(names))]
     return preferred + [n for n in names if n not in preferred]
