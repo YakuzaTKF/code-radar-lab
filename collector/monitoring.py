@@ -11,7 +11,7 @@ from vault_store import Vault
 from evolution import evolve
 
 
-def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None):
+def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_schedule=False):
     now = now or dt.datetime.now(dt.timezone.utc)
     alerts = []
     def age(value):
@@ -33,6 +33,12 @@ def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None):
         alerts.append('private_acervo_stale')
     if not knowledge_ok:
         alerts.append('knowledge_integrity_or_recovery_failure')
+    scheduled=[r for r in runs if r.get('event')=='schedule']
+    scheduled_ages=[age(r.get('created_at')) for r in scheduled]
+    schedule_age=min(scheduled_ages,default=float('inf'))
+    if require_schedule:
+        if not scheduled:alerts.append('collector_schedule_not_observed')
+        elif schedule_age>45*60 or schedule_age < -300:alerts.append('collector_schedule_stale')
     completed = [r for r in runs if r.get('status') == 'completed' and r.get('conclusion') != 'cancelled']
     if completed and completed[0].get('conclusion') != 'success':
         alerts.append('latest_collection_failed')
@@ -44,6 +50,8 @@ def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None):
     return {'schema_version': 1, 'observed_at': now.isoformat(), 'status': 'alert' if alerts else 'ok',
         'alerts': sorted(set(alerts)), 'collector_attempt_age_seconds': max(0, attempt_age) if attempt_age != float('inf') else None,
         'last_private_save_age_seconds': max(0, saved_age) if saved_age != float('inf') else None,
+        'latest_scheduled_attempt_age_seconds':max(0,schedule_age) if schedule_age!=float('inf') else None,
+        'schedule_observation_required':require_schedule,
         'semantic_quality_verified': False}
 
 
@@ -54,7 +62,7 @@ def main():
         if not REPO.fullmatch(repo):
             raise SourceError('Invalid collector repository')
         runs = GitHub(os.environ.get('GH_TOKEN', '')).get('/repos/' + repo + '/actions/workflows/harvest.yml/runs',
-                                                       {'per_page': 10}).get('workflow_runs', [])
+                                                       {'per_page': 100}).get('workflow_runs', [])
         knowledge_ok = False
         store = KnowledgeStore(vault)
         try:
@@ -67,7 +75,7 @@ def main():
         except (SourceError, ValueError, TypeError, KeyError):
             pass
         result = assess_health(vault.read('data/collector-heartbeat.json', {}),
-            vault.read('data/collection-metrics.json', {}), knowledge_ok, runs)
+            vault.read('data/collection-metrics.json', {}), knowledge_ok, runs,require_schedule=True)
         semantic = vault.read('data/semantic-review.json', {})
         if semantic.get('status') != 'available':
             result['alerts'].append('semantic_filter_unavailable')

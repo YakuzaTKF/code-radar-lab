@@ -37,7 +37,7 @@ Este repositório guarda o **código do coletor**. Cada coleta grava resultados 
 | Referências para consulta por frente | `data/profiles/<perfil>/library-health.json` e `library/<pilar>.json`, no armazém privado |
 | Sugestões triadas e motivos da quarentena | `data/research-brief.json` e `data/semantic-review.json`, no armazém privado |
 
-Os badges mostram a conclusão da última execução; **não comprovam que ela é recente**. Confira a data e o evento: `workflow_dispatch` é manual, `schedule` é automático. A agenda tenta coletar nos minutos 02, 17, 32 e 47 de cada hora; o GitHub pode atrasar ou omitir disparos. Aguardar cota preserva os dados anteriores.
+Os badges mostram a conclusão da última execução; **não comprovam que ela é recente**. Confira a data e o evento: `workflow_dispatch` é manual, `schedule` é automático. A agenda tenta coletar nos minutos 13, 28, 43 e 58 de cada hora; o GitHub pode atrasar ou omitir disparos. Aguardar cota preserva os dados anteriores.
 
 ### Verificação registrada
 
