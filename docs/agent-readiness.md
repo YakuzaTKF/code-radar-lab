@@ -61,6 +61,12 @@ lê a execução, tentativa, job, etapa e arquivos do repositório correto. Recu
 commit divergente, etapa ignorada, paginação incompleta e hashes incompatíveis. Não baixa
 artefatos, executa testes remotos ou confia no tempo alegado: calcula a duração da etapa.
 
+Para conferir execuções de consumidores privados, configure opcionalmente o secret
+`TRIAL_READ_TOKEN` com acesso somente de leitura a Actions e conteúdo dos consumidores
+autorizados. O `GITHUB_TOKEN` do coletor não concede acesso automático a outros repositórios
+privados. Sem a credencial ou a permissão necessária, esses relatos ficam não verificados;
+o código não emite credenciais nem amplia permissões.
+
 O monitor consulta até seis relatos recentes por projeto, compartilhando teto de 24
 requisições GitHub por rodada. Cota indisponível ou evidência antiga não vira sucesso.
 Publica `library-verified-trials.json` e `operations-dashboard.json` por projeto no acervo.

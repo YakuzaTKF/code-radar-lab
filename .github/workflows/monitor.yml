@@ -24,6 +24,7 @@ jobs:
       - name: Check collection health and rehearse checkpoint recovery
         env:
           GH_TOKEN: ${{ github.token }}
+          TRIAL_READ_TOKEN: ${{ secrets.TRIAL_READ_TOKEN }}
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
           VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
         run: python3 -B collector/monitoring.py

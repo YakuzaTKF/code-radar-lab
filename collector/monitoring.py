@@ -99,7 +99,7 @@ def main():
                 vault.read('data/research-evolution.json', {}, ref=head))
         result['evolution_advanced'] = bool(outputs)
         profiles = (vault.read('profiles.json', {}, ref=head) or {}).get('profiles', [])
-        verification_client = BudgetGitHub(os.environ.get('GH_TOKEN', ''), limit=24)
+        verification_client = BudgetGitHub(os.environ.get('TRIAL_READ_TOKEN') or os.environ.get('GH_TOKEN', ''), limit=24)
         verified_count = 0
         for profile in profiles[:20]:
             prefix = 'data/profiles/' + profile['id'] + '/'
