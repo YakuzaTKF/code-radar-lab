@@ -14,7 +14,7 @@ from harvest import BudgetGitHub
 from dashboard import summarize
 
 
-def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_schedule=False, clock_runs=None):
+def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_schedule=False, clock_runs=None, self_check_run_id=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     alerts = []
     def age(value):
@@ -50,7 +50,13 @@ def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_sche
             else:alerts.append(schedule_alert)
         if clock_active and attempt_age>30*60:alerts.append('collector_cadence_stale')
     completed = [r for r in runs if r.get('status') == 'completed' and r.get('conclusion') != 'cancelled']
-    if completed and completed[0].get('conclusion') != 'success':
+    # An inline check runs before its workflow is marked completed. Only its
+    # own matching saved heartbeat may supersede an older failed workflow.
+    self_saved = bool(self_check_run_id and (heartbeat or {}).get('status') == 'saved'
+        and str((heartbeat or {}).get('run_id')) == str(self_check_run_id)
+        and runs and str(runs[0].get('id')) == str(self_check_run_id)
+        and runs[0].get('head_branch') == 'main' and runs[0].get('status') == 'in_progress')
+    if completed and completed[0].get('conclusion') != 'success' and not self_saved:
         alerts.append('latest_collection_failed')
     days = sorted((metrics or {}).get('days', {}).items())
     if len(days) >= 2:
@@ -88,7 +94,8 @@ def main():
         except (SourceError, ValueError, TypeError, KeyError):
             pass
         result = assess_health(vault.read('data/collector-heartbeat.json', {}),
-            vault.read('data/collection-metrics.json', {}), knowledge_ok, runs,require_schedule=True,clock_runs=clock_runs)
+            vault.read('data/collection-metrics.json', {}), knowledge_ok, runs,require_schedule=True,clock_runs=clock_runs,
+            self_check_run_id=os.environ.get('GITHUB_RUN_ID'))
         semantic = vault.read('data/semantic-review.json', {})
         if semantic.get('status') != 'available':
             result['alerts'].append('semantic_filter_unavailable')
