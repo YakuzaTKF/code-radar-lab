@@ -8,7 +8,7 @@ from radar import SourceError, SourceHTTP
 OWN_FILES = {'harvest.py', 'radar.py', 'context_pack.py', 'collection.py', 'research.py',
              'research_state.py', 'coverage.py', 'semantic_filter.py', 'vault_store.py',
              'knowledge_store.py', 'learning.py', 'department.py', 'diagnostics.py',
-             'research_library.py', 'library_cli.py', 'library_eval.py', 'library_maturity.py', 'library_trials.py', 'license_policy.py'}
+             'research_library.py', 'library_cli.py', 'library_eval.py', 'library_maturity.py', 'library_trials.py', 'license_policy.py', 'community.py', 'refresh.py', 'gateway.py', 'dashboard.py', 'pilot.py', 'trial_verifier.py'}
 
 
 class SourceFormatError(SourceError):

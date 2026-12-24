@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Code Radar · Operação</title>
+<style>
+body{font:16px system-ui;background:#101923;color:#edf3fa;max-width:980px;margin:40px auto;padding:0 20px}h1{margin-bottom:8px}p{color:#bccada}label{display:block;margin:15px 0}input,button,textarea{box-sizing:border-box;padding:12px;font:inherit;border:1px solid #53657a;border-radius:6px;background:#182737;color:#fff}input,textarea{display:block;width:100%;margin-top:6px}button{cursor:pointer;background:#23536d;margin:8px 8px 8px 0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:12px;border-bottom:1px solid #53657a}pre{white-space:pre-wrap;overflow-wrap:anywhere}#message{min-height:24px}small{color:#bccada}
+</style>
+<h1>Code Radar · Operação</h1><p>Consulte evidências e acompanhe a frente autorizada. Medições ausentes aparecem como “não medido”.</p>
+<label>Token de acesso<input id="token" type="password" autocomplete="off"></label>
+<label>Projeto<input id="profile" autocomplete="off"></label><label>Frente<input id="pillar" autocomplete="off"></label>
+<button id="status">Atualizar painel</button><button id="clear">Limpar credencial e resultados</button>
+<p id="message" role="status"></p><table><tbody id="metrics"></tbody></table>
+<label>Pergunta<textarea id="question" rows="3" maxlength="1000"></textarea></label><button id="query">Consultar referências</button>
+<pre id="results"></pre><small>Credenciais ficam apenas nesta página. O painel não altera código, permissões ou produção.</small>
+<script src="/dashboard.js" defer></script></html>

@@ -52,7 +52,7 @@ Houve 5 avisos e 3 fontes adiadas pelo orçamento. O [monitor posterior](https:/
 ## O que faz
 
 - Descobre fontes públicas por assuntos genéricos e reaproveita análises pelo commit exato.
-- Usa o Hacker News como complemento público sem token: examina até 30 histórias Show HN por execução e encaminha links de repositórios para investigação, sem tratar posts como evidência técnica.
+- Usa o Hacker News como complemento público sem token: examina até 30 histórias Show HN por execução, com cache e amostragem rotativa e encaminha links de repositórios para investigação, sem tratar posts como evidência técnica.
 - Reúne trechos de implementação, caminhos, origem e hashes sem executar código minerado.
 - Separa sinais de licença, testes, CI, relevância e limitações de cobertura.
 - Compara evidência de código com necessidades do projeto usando um modelo multilíngue local em CPU.
@@ -98,6 +98,8 @@ SEMANTIC_MODEL_DIR=.semantic-model python3 -B collector/semantic_smoke.py
 Defina `SEMANTIC_MODEL_DIR=.semantic-model` também no ambiente da coleta privada. Os arquivos públicos do modelo são baixados; os textos privados não são enviados a uma API de IA. Os exemplos bilíngues não medem precisão no acervo real.
 
 ## Documentação
+
+[Preparação para agentes](docs/agent-readiness.md): piloto por tarefas reais, conferência de execuções, gateway autenticado e painel privado.
 
 | Guia | Para quê |
 | --- | --- |

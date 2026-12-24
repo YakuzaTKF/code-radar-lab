@@ -9,6 +9,9 @@ from knowledge_store import KnowledgeStore
 from radar import GitHub, SourceError, REPO
 from vault_store import Vault
 from evolution import evolve
+from trial_verifier import verify_feedback
+from harvest import BudgetGitHub
+from dashboard import summarize
 
 
 def assess_health(heartbeat, metrics, knowledge_ok, runs, now=None, require_schedule=False):
@@ -95,8 +98,29 @@ def main():
                 vault.read('data/research-measurements.json', {}, ref=head),
                 vault.read('data/research-evolution.json', {}, ref=head))
         result['evolution_advanced'] = bool(outputs)
+        profiles = (vault.read('profiles.json', {}, ref=head) or {}).get('profiles', [])
+        verification_client = BudgetGitHub(os.environ.get('GH_TOKEN', ''), limit=24)
+        verified_count = 0
+        for profile in profiles[:20]:
+            prefix = 'data/profiles/' + profile['id'] + '/'
+            index = vault.read(prefix+'library-index.json', {}, ref=head)
+            if not index:
+                continue
+            verified = verify_feedback(verification_client, index,
+                vault.read(prefix+'library-feedback.json', {}, ref=head), limit=6)
+            verified_count += verified['verified_pairs']
+            outputs[prefix+'library-verified-trials.json'] = verified
+            outputs[prefix+'operations-dashboard.json'] = summarize(index,
+                vault.read(prefix+'library-health.json', {}, ref=head),
+                vault.read(prefix+'library-task-evaluation.json', {}, ref=head), verified)
+        result['verified_task_pairs'] = verified_count
         outputs['data/monitor-status.json'] = result
-        vault.save(outputs, expected_head=head)
+        # Keep the storage batch limit and serialize monitor output publication.
+        if len(outputs) <= 35:
+            vault.save(outputs, expected_head=head)
+        else:
+            from collection import save_outputs
+            save_outputs(vault, outputs)
         # No private identities, source URLs, graph contents or exception messages.
         print(json.dumps({'monitor_status': result['status'], 'alert_count': len(result['alerts']),
                           'restore_drill': result['restore_drill']}))

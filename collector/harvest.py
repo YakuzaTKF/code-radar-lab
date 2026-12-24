@@ -27,6 +27,7 @@ from evolution import gap_weight
 from research_library import build_index, pillar_index
 from library_trials import paired_trials
 from community import collect_hacker_news, active_leads
+from refresh import reuse_context
 from license_policy import validate_license_evidence, resolve_license
 from library_maturity import validate_targets, targeted_order, library_health, task_questions
 
@@ -165,12 +166,12 @@ def route(snapshots, profiles):
     return routed
 
 
-def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None, task_evaluations=None):
+def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_profiles=None, leads=None, search_size=5, search_page=1, knowledge=None, prior_coverage=None, evolution=None, coverage_targets=None, previous_libraries=None, license_document=None, task_evaluations=None, community_previous=None):
     client.license_evidence=validate_license_evidence(license_document or {})
     profiles = validate(catalog)
     leads = active_leads(leads or [])
     validate_inputs(leads, [])
-    community = collect_hacker_news(catalog)
+    community = collect_hacker_news(catalog, previous=community_previous)
     community['leads'] = community['leads'][:30-len(leads)]
     leads = [*leads, *community['leads']]
     validate_inputs(leads, [])
@@ -345,6 +346,11 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                     keywords = sorted(set(keywords) | {k for spec in MECHANISMS.values() for k in spec['terms']})
                 preferred = preferred_by_source.get(name, [])
                 max_files = 8 if preferred else 4
+                rebound = reuse_context(existing, previous.get(name, {}), snap, keywords, preferred, max_files)
+                if rebound is not None:
+                    packs[name] = rebound
+                    state[name]['context_pack'] = rebound
+                    continue
                 if (existing and existing.get('commit') == snap['commit']
                         and existing.get('format_version') == PACK_VERSION
                         and existing.get('selection_keywords') == keywords
@@ -381,7 +387,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
              'api_budget_remaining': int(remaining()) if remaining() != float('inf') else None,
              'complete': not errors, 'api_requests': client.calls if type(getattr(client, 'calls', None)) is int else None}
     stats.update({'hacker_news_status': community['status'], 'hacker_news_requests': community['requests'],
-                  'hacker_news_leads': len(community['leads'])})
+                  'hacker_news_leads': len(community['leads']), 'hacker_news_cache_hits': community.get('cache_hits', 0),
+                  'context_packs_rebound': sum('reused_from_commit' in p for p in packs.values())})
     stats['context_selection_policy'] = 'balanced_profiles_targeted_evidence_v2'
     report = {'schema_version': 2, 'stats': stats, 'channels': channels, 'context_packs': packs,
               'failures': errors, 'warnings': warnings, 'community': community}
@@ -525,6 +532,7 @@ def main():
         heartbeat('running')
         stage = 'private_storage_read'
         previous = vault.read('data/harvest-state.json', {}) if vault else {}
+        community_previous = vault.read('data/hacker-news-signals.json', {}) if vault else {}
         profiles = (vault.read('profiles.json') or {}).get('profiles', []) if vault else []
         consumer_baselines = vault.read('data/research-consumer-baselines.json', {}) if vault else {}
         prior_coverage = vault.read('data/research-coverage.json', {}) if vault else {}
@@ -569,7 +577,7 @@ def main():
         report, state, snapshots = harvest(client, config, previous, args.max_repos, args.pack_limit,
                                           routing_profiles=profiles, leads=leads, search_size=args.search_size, search_page=search_page,
                                           knowledge=graph, prior_coverage=prior_coverage, evolution=evolution,
-                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries,license_document=license_document,task_evaluations=task_evaluations)
+                                          coverage_targets=coverage_targets,previous_libraries=previous_libraries,license_document=license_document,task_evaluations=task_evaluations,community_previous=community_previous)
         folder = Path(args.out)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'catalog.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')

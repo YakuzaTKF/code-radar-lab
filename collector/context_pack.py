@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 from radar import safe_source_path, SourceError, BudgetExhausted
 
-PACK_VERSION = 3
+PACK_VERSION = 4
 CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp', '.sql', '.tf', '.yaml', '.yml'}
 OMIT = {'node_modules', 'vendor', 'dist', 'build', 'target', 'assets', 'media', '.git', 'fixtures', '__snapshots__'}
 SECRET = re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[A-Z0-9]{16}\b')

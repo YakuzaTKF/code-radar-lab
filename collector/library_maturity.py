@@ -2,6 +2,7 @@
 import datetime as dt
 import hashlib
 import re
+import time
 from context_pack import eligible
 from radar import REPO, SLUG
 from research_library import validate_index, utc, digest
@@ -105,11 +106,13 @@ def task_questions(index, document, encoder=None, now=None):
         if not row.get('task_url','').startswith(prefix) or not re.fullmatch(r'(issues/[1-9][0-9]*|pull/[1-9][0-9]*|commit/[a-f0-9]{40})',suffix):
             raise ValueError('Task evidence must belong to the consumer')
         req = {**row['request'],'profile':index['profile']}
+        started = time.perf_counter()
         result = retrieve(index,req,encoder,now=now)
+        elapsed = round((time.perf_counter()-started)*1000, 3)
         out.append({'id':row['id'],'task_url':row['task_url'],'pillar':req['pillar'],
             'query_hash':digest(req),'status':result['status'],'returned':len(result['items']),
             'card_ids':[c['id'] for c in result['items']],'context_chars':result['chars'],
-            'mode':result['retrieval_mode'],'diagnostic':result['diagnostic'],
+            'mode':result['retrieval_mode'],'diagnostic':result['diagnostic'],'latency_ms':elapsed,
             'labels_available':False,'semantic_correctness_verified':False})
     return {'schema_version':1,'profile':index['profile'],'corpus_digest':digest(index),'cases':out,
         'case_count':len(out),'questions_derived_from_actual_tasks':True,

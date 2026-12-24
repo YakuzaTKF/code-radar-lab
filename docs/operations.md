@@ -67,10 +67,10 @@ O complemento usa a API pública oficial do Hacker News, sem token ou assinatura
 inativo no exemplo genérico. O fluxo principal `harvest.py` e o comando legado
 `radar.py collect` usam o mesmo adaptador em `community.py`.
 
-Por execução, consulta `showstories.json` e inspeciona no máximo os primeiros 30 IDs:
-até 31 requisições anônimas, sem retries, com timeout de 5 segundos e resposta de até
+Por execução, consulta `showstories.json` e inspeciona no máximo 30 IDs por amostra rotativa:
+até 31 requisições anônimas (menos com cache), sem retries, com timeout de 5 segundos e resposta de até
 1 MB por requisição. Esse orçamento é separado da API do GitHub, cujos limites não
-mudam. Não percorre comentários, links externos ou todo o histórico do Hacker News.
+mudam. Não percorre comentários, links externos ou todo o histórico do Hacker News. Mantém até 300 observações por sete dias e reconfere itens após seis horas.
 Somente histórias dos últimos sete dias, com link HTTPS direto para um repositório
 GitHub e pelo menos dois termos de um mecanismo técnico, viram pistas de pesquisa.
 Não há filtro por popularidade nem envio de objetivos privados a uma busca externa.
@@ -234,3 +234,5 @@ nem uma cópia externa independente do GitHub.
 Workflow ativo e coleta manual bem-sucedida não comprovam disparo automático. Em ausência de eventos `schedule`, conferir fila e execuções, renovar os minutos do cron na branch padrão e acompanhar uma execução natural. A agenda permanece a cada quinze minutos; a coleta usa os minutos 13, 28, 43 e 58, e o monitor 06, 21, 36 e 51. O monitor também roda após cada coleta. A renovação não comprova a causa exata da interrupção nem garante pontualidade do GitHub. [Procedimento oficial](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows#scheduled-workflow-stopped-running).
 
 A operação é contínua por rodadas finitas. Mantém timeout de vinte minutos, concorrência serial e o orçamento de API existente; cota esgotada preserva o acervo. Não se transforma em loop sem limite, outro serviço ou aumento de custo. Se o próprio GitHub não criar os eventos de coleta e monitor, a supervisão interna também não executa: nenhuma execução manual pode ser apresentada como comprovação de regularidade automática.
+
+Veja [avaliação, gateway e painel privado](agent-readiness.md) para os contratos de acesso, verificação de tarefas e limites de implantação.

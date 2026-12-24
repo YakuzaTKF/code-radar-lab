@@ -9,7 +9,7 @@ import zlib
 from context_pack import OMIT, eligible
 from radar import SourceError, safe_source_path
 
-TREE_VERSION = 2
+TREE_VERSION = 3
 
 
 class SourceSkipped(SourceError):
@@ -22,7 +22,7 @@ def source_tree(client, name, commit, max_calls=24, max_entries=16_000):
         result = client.get(endpoint + commit, {'recursive': '1'})
         blobs = result.get('tree', [])
         if not result.get('truncated') and len(blobs) <= max_entries:
-            return [{k: e[k] for k in ('path', 'type', 'mode', 'size') if k in e}
+            return [{k: e[k] for k in ('path', 'type', 'mode', 'size', 'sha') if k in e}
                     for e in blobs if e.get('type') == 'blob'], True
     except SourceError as error:
         if str(error) != 'API response exceeds limit':
@@ -52,7 +52,7 @@ def source_tree(client, name, commit, max_calls=24, max_entries=16_000):
             elif item.get('type') == 'blob' and (
                     eligible(path) or path.startswith('.github/workflows/')
                     or ('/' not in path and re.match(r'^(license|notice|copying|readme)(\.|$)', path, re.I))):
-                entries.append({**{k: item[k] for k in ('type', 'mode', 'size') if k in item}, 'path': path})
+                entries.append({**{k: item[k] for k in ('type', 'mode', 'size', 'sha') if k in item}, 'path': path})
                 if len(entries) == max_entries:
                     break
         pending.sort(key=lambda pair: (not any(p in ('src', 'lib', 'packages', 'apps', 'tests', '.github')

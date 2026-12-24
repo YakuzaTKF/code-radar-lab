@@ -189,3 +189,7 @@ Referências primárias: [Unlicense](https://unlicense.org/),
 [MPL 2.0](https://www.mozilla.org/en-US/MPL/2.0/),
 [FAQ MPL](https://www.mozilla.org/en-US/MPL/2.0/FAQ/) e
 [GPL 3.0](https://opensource.org/license/gpl-3-0).
+
+## Acesso de agentes e avaliação reproduzível
+
+O [guia de preparação para agentes](agent-readiness.md) documenta o gateway autenticado, o painel privado, manifestos de avaliação congelados e a verificação das execuções originais. Filtros da CLI continuam sem substituir autorização do provedor; use o gateway em processo isolado para credenciais limitadas por projeto e pilar.

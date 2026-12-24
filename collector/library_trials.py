@@ -13,7 +13,19 @@ def validate_trial(trial, consumer):
             or (trial.get('tokens') is not None and (type(trial['tokens']) is not int or not 0<=trial['tokens']<=10**9))
             or not re.fullmatch(re.escape('https://github.com/'+consumer+'/actions/runs/')+r'[1-9][0-9]*',trial.get('run_url',''))):
         raise ValueError('Invalid bound trial')
-    return {k:trial.get(k) for k in ('pair_id','arm','input_commit','input_digest','checks_digest','passed','elapsed_ms','tokens','run_url')}
+    result = {k:trial.get(k) for k in ('pair_id','arm','input_commit','input_digest','checks_digest','passed','elapsed_ms','tokens','run_url')}
+    if 'verification' in trial:
+        from radar import safe_source_path
+        proof = trial['verification']
+        if (not isinstance(proof, dict) or set(proof) != {'execution_commit', 'run_attempt', 'checks_path', 'input_path', 'job_name', 'step_name'}
+                or not re.fullmatch(r'[a-f0-9]{40}', proof.get('execution_commit', ''))
+                or type(proof.get('run_attempt')) is not int or not 1 <= proof['run_attempt'] <= 100
+                or not re.fullmatch(r'\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml', proof.get('checks_path', ''))
+                or not all(isinstance(proof.get(k), str) and 1 <= len(proof[k]) <= 120 for k in ('input_path', 'job_name', 'step_name'))):
+            raise ValueError('Invalid execution verification binding')
+        safe_source_path(proof['input_path'])
+        result['verification'] = dict(proof)
+    return result
 
 
 def paired_trials(index,feedback):
