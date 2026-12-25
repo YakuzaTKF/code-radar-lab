@@ -41,6 +41,14 @@ class DepartmentTests(unittest.TestCase):
         for secret in ['hidden/repo','TOKEN','SECRET','/private/path']:self.assertNotIn(secret,raw)
         self.assertEqual(result['code'],'missing_field')
 
+    def test_knowledge_integrity_has_a_safe_diagnostic_without_exception_values(self):
+        from knowledge_store import KnowledgeIntegrityError
+        result = failure_record(KnowledgeIntegrityError('hidden/repo SECRET'), 'private_storage_write')
+        self.assertEqual(result['kind'], 'KnowledgeIntegrityError')
+        self.assertEqual(result['code'], 'knowledge_integrity_invalid')
+        self.assertNotIn('SECRET', json.dumps(result))
+        self.assertNotIn('hidden/repo', json.dumps(result))
+
     def test_network_reads_retry_and_every_attempt_consumes_budget(self):
         response=MagicMock();response.__enter__.return_value.read.return_value=b'{}'
         opener=MagicMock();opener.open.side_effect=[urllib.error.URLError('transient'),response]

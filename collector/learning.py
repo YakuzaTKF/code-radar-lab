@@ -4,7 +4,7 @@ import copy
 import hashlib
 
 from discovery import MECHANISMS, stamp, validate_inputs
-from knowledge_store import empty_state, validate_state
+from knowledge_store import MAX_BYTES, canonical, empty_state, validate_state
 
 
 def key(kind, *parts):
@@ -53,6 +53,7 @@ def build_knowledge(previous, profiles, ideas, snapshots, decisions, now=None):
                                 archive_path=archived.get(card['source']), evidence_level=card['evidence_level'])
                 edge(hypothesis, 'supported_by', evidence)
                 edge(evidence, 'at_commit', source)
+    fresh_nodes = set(nodes)
     # Preserve older hypotheses while bounding the working graph. Historical
     # generations remain independently restorable; no snapshot is deleted.
     for old in sorted(previous.get('nodes', []), key=lambda n: n.get('last_seen', ''), reverse=True):
@@ -73,7 +74,7 @@ def build_knowledge(previous, profiles, ideas, snapshots, decisions, now=None):
                 and 0 <= (now-stamp(d['observed_at'])).total_seconds() <= d.get('valid_days',30)*86400), None)
             item['decision'] = decision['decision'] if decision else 'unreviewed'
     state['nodes'] = sorted(nodes.values(), key=lambda n: n['id'])
-    state['edges'] = [dict(zip(('from', 'relation', 'to'), triple)) for triple in sorted(edges)[:30000]]
+    state['edges'] = [dict(zip(('from', 'relation', 'to'), triple)) for triple in sorted(edges)]
     state['decisions'] = decisions
     state['experiments'] = experiment_queue(ideas)
     state['coverage'] = {'profiles': len(profiles), 'source_commits_observed': len(snapshots),
@@ -81,6 +82,69 @@ def build_knowledge(previous, profiles, ideas, snapshots, decisions, now=None):
         'decision_counts': {choice: sum(d['decision'] == choice for d in decisions)
                             for choice in ('reject', 'watch', 'study', 'trial')},
         'collected_at': now.isoformat()}
+    return bound_working_graph(state, fresh_nodes)
+
+
+def bound_working_graph(state, fresh_nodes):
+    """Fit complete outgoing evidence bundles; immutable generations stay intact."""
+    nodes = {n['id']: n for n in state['nodes']}
+    outgoing = {identity: [] for identity in nodes}
+    for edge in state['edges']:
+        outgoing[edge['from']].append((edge['from'], edge['relation'], edge['to']))
+    # Reserve metadata at its maximum counts before adding arrays. Counts only
+    # decrease, so replacing these values cannot exceed the byte reservation.
+    state['retention'] = {'method': 'bounded_evidence_bundles', 'byte_limit': MAX_BYTES,
+                          'omitted_nodes': len(nodes), 'omitted_edges': len(state['edges'])}
+    base = {**state, 'nodes': [], 'edges': []}
+    size = len(canonical(base))
+    selected_nodes, selected_edges = set(), set()
+    node_sizes = {identity: len(canonical(node)) for identity, node in nodes.items()}
+    edge_sizes = {edge: len(canonical(dict(zip(('from', 'relation', 'to'), edge))))
+                  for edges in outgoing.values() for edge in edges}
+
+    def include(identity):
+        nonlocal size
+        pending, additions, links = [identity], set(), set()
+        while pending:
+            current = pending.pop()
+            if current in additions or current in selected_nodes:
+                continue
+            additions.add(current)
+            for edge in outgoing[current]:
+                links.add(edge)
+                pending.append(edge[2])
+        links -= selected_edges
+        cost = sum(node_sizes[n] for n in additions) + sum(edge_sizes[e] for e in links)
+        cost += max(0, len(selected_nodes) + len(additions) - 1) - max(0, len(selected_nodes) - 1)
+        cost += max(0, len(selected_edges) + len(links) - 1) - max(0, len(selected_edges) - 1)
+        if (size + cost > MAX_BYTES or len(selected_nodes) + len(additions) > 8000
+                or len(selected_edges) + len(links) > 30000):
+            return
+        size += cost
+        selected_nodes.update(additions)
+        selected_edges.update(links)
+
+    # Current project context first, then fresh hypotheses in profile rounds,
+    # then recent historical hypotheses. A rejected bundle contributes nothing.
+    for identity in sorted(fresh_nodes):
+        if nodes[identity]['kind'] in {'project', 'pillar', 'bottleneck'}:
+            include(identity)
+    groups = {}
+    for identity in sorted(fresh_nodes):
+        if nodes[identity]['kind'] == 'hypothesis':
+            groups.setdefault(nodes[identity]['profile'], []).append(identity)
+    for index in range(max(map(len, groups.values()), default=0)):
+        for profile in sorted(groups):
+            if index < len(groups[profile]):
+                include(groups[profile][index])
+    for identity in sorted(nodes, key=lambda n: (n in fresh_nodes,
+                           nodes[n].get('last_seen', ''), n), reverse=True):
+        include(identity)
+    state['nodes'] = [nodes[n] for n in sorted(selected_nodes)]
+    state['edges'] = [dict(zip(('from', 'relation', 'to'), e)) for e in sorted(selected_edges)]
+    state['retention']['omitted_nodes'] -= len(selected_nodes)
+    state['retention']['omitted_edges'] -= len(selected_edges)
+    state['coverage']['hypotheses'] = sum(n['kind'] == 'hypothesis' for n in state['nodes'])
     return validate_state(state)
 
 

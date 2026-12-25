@@ -3,7 +3,7 @@ import datetime as dt
 import unittest
 from unittest.mock import patch
 
-from knowledge_store import KnowledgeStore, empty_state, validate_state, POINTER, PREFIX
+from knowledge_store import KnowledgeStore, empty_state, validate_state, canonical, MAX_BYTES, POINTER, PREFIX
 from learning import adaptive_order, build_knowledge
 from monitoring import assess_health
 from radar import SourceError
@@ -194,6 +194,68 @@ class KnowledgeTests(unittest.TestCase):
         result = build_knowledge(prior, [PROFILE], {}, [], [], now=NOW)
         self.assertIn('retained', [n['id'] for n in result['nodes']])
         self.assertFalse(result['quality']['semantic_approval'])
+
+    def test_large_utf8_working_graph_keeps_complete_evidence_and_archived_history(self):
+        def cards(prefix, count):
+            return {'ideas': [{'id': prefix+str(i), 'source': 'sample/source', 'commit': 'a'*40,
+                'mechanism': 'durable-state', 'idea': 'é'*60000, 'blockers': [],
+                'decision': 'unreviewed', 'project_pillars': [],
+                'source_paths': ['https://example.test/'+prefix+str(i)],
+                'evidence_level': 'metadata_and_paths_only'} for i in range(count)]}
+        profile = {'id': 'one'}
+        previous = build_knowledge(empty_state(), [profile], {'one': cards('old', 16)}, [], [], NOW)
+        vault = MemoryVault()
+        store = KnowledgeStore(vault)
+        original = store.publish(previous, None)
+        current = build_knowledge(previous, [profile], {'one': cards('new', 16)}, [], [],
+                                  NOW+dt.timedelta(hours=1))
+        self.assertLessEqual(len(canonical(current)), MAX_BYTES)
+        self.assertGreater(current['retention']['omitted_nodes'], 0)
+        hypotheses = [n for n in current['nodes'] if n['kind'] == 'hypothesis']
+        self.assertEqual(sum(n['card_id'].startswith('new') for n in hypotheses), 16)
+        ids = {n['id'] for n in current['nodes']}
+        for node in hypotheses:
+            links = [e for e in current['edges'] if e['from'] == node['id']]
+            self.assertTrue(any(e['relation'] == 'supported_by' for e in links))
+            self.assertTrue(all(e['to'] in ids for e in links))
+            self.assertFalse(node['benefit_verified'])
+        store.publish(current, original)
+        self.assertEqual(store.snapshot(original)['state'], previous)
+        self.assertEqual(store.load()[0], current)
+
+    def test_fresh_hypotheses_share_budget_between_profiles(self):
+        from learning import bound_working_graph
+        state = empty_state()
+        state['coverage'] = {'hypotheses': 8}
+        for profile in ('one', 'two'):
+            state['nodes'].append({'id': profile, 'kind': 'project'})
+            for i in range(4):
+                identity = profile+str(i)
+                state['nodes'].append({'id': identity, 'kind': 'hypothesis', 'profile': profile,
+                    'source': 'sample/source', 'commit': 'a'*40, 'mechanism': 'durable-state',
+                    'decision': 'unreviewed', 'benefit_verified': False,
+                    'integration_approved': False, 'idea': 'x'*600})
+                state['edges'].append({'from': identity, 'relation': 'targets', 'to': profile})
+        with patch('learning.MAX_BYTES', 3000):
+            result = bound_working_graph(state, {n['id'] for n in state['nodes']})
+        self.assertLessEqual(len(canonical(result)), 3000)
+        self.assertEqual({n['profile'] for n in result['nodes'] if n['kind'] == 'hypothesis'}, {'one','two'})
+
+    def test_bundle_that_cannot_fit_never_leaves_an_unsupported_hypothesis(self):
+        from learning import bound_working_graph
+        state = empty_state()
+        state['coverage'] = {'hypotheses': 1}
+        state['nodes'] = [{'id': 'e', 'kind': 'evidence', 'text': 'x'*5000},
+            {'id': 'h', 'kind': 'hypothesis', 'profile': 'one', 'source': 'sample/source',
+             'commit': 'a'*40, 'mechanism': 'durable-state', 'decision': 'unreviewed',
+             'benefit_verified': False, 'integration_approved': False}]
+        state['edges'] = [{'from':'h','relation':'supported_by','to':'e'}]
+        with patch('learning.MAX_BYTES', 1000):
+            result = bound_working_graph(state, {'h','e'})
+        self.assertEqual(result['nodes'], [])
+        self.assertEqual(result['edges'], [])
+        self.assertEqual(result['retention']['omitted_nodes'], 2)
+        self.assertEqual(result['coverage']['hypotheses'], 0)
 
     def test_adaptive_queue_prioritizes_unseen_without_erasing_older_work(self):
         previous = {'sample/old': {'observed_at': NOW.isoformat()}}
