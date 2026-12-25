@@ -25,7 +25,7 @@ jobs:
       contents: read
       checks: read
       actions: read
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.repository == 'YakuzaTKF/code-radar-lab' && github.event.repository.fork == false && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -34,6 +34,25 @@ jobs:
           persist-credentials: false
       - name: Verify collector offline
         run: PYTHONPATH=collector python3 -B -m unittest discover -s tests -v
+      - name: Resolve hidden private storage target
+        id: vault-target
+        env:
+          VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
+        run: python3 -B collector/storage_identity.py resolve
+      - name: Mint temporary storage App token
+        id: vault-app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.VAULT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.VAULT_APP_PRIVATE_KEY }}
+          owner: ${{ steps.vault-target.outputs.owner }}
+          repositories: ${{ steps.vault-target.outputs.repository }}
+          permission-contents: write
+      - name: Verify private installation scope before storage access
+        env:
+          VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
+          VAULT_TOKEN: ${{ steps.vault-app.outputs.token }}
+        run: python3 -B collector/storage_identity.py verify
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .semantic-model
@@ -56,7 +75,7 @@ jobs:
           SEMANTIC_MODEL_DIR: ${{ steps.semantic.outcome == 'success' && '.semantic-model' || '' }}
           GH_TOKEN: ${{ github.token }}
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
-          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+          VAULT_TOKEN: ${{ steps.vault-app.outputs.token }}
           REQUIRE_STORAGE: ${{ inputs.require_storage || github.event_name == 'schedule' }}
           API_BUDGET: ${{ inputs.api_budget || '225' }}
         shell: bash
@@ -73,7 +92,6 @@ jobs:
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
-          TRIAL_READ_TOKEN: ${{ secrets.TRIAL_READ_TOKEN }}
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
-          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+          VAULT_TOKEN: ${{ steps.vault-app.outputs.token }}
         run: python3 -B collector/monitoring.py

@@ -14,6 +14,18 @@ Saídas:
 
 Decisões e adaptações continuam em `decisions/` e `bundles/`; o coletor não altera esses diretórios nem os repositórios consumidores. Um contexto não é uma aprovação de integração.
 
-Configure o token com acesso apenas ao armazém e Contents: read/write, com validade limitada. A consulta de fontes usa o token padrão do workflow, separado. O cliente de armazenamento rejeita destino público e caminhos fora de `data/*.json`, preserva outros arquivos e rejeita atualização concorrente em vez de forçar o histórico.
+O armazenamento usa tokens temporários de instalação de um GitHub App dedicado. Cada job emite seu token; a action oficial o revoga ao terminar. Não há fallback para PAT ou dependência de renovação mensal. A chave privada do App fica em um secret protegido e não tem vencimento por data; revogação, perda de acesso ou comprometimento continuam exigindo intervenção. A consulta de fontes públicas usa o token padrão do workflow, separado. O cliente de armazenamento rejeita destino público e caminhos fora de `data/*.json`, preserva outros arquivos e rejeita atualização concorrente em vez de forçar o histórico.
+
+## Configuração e ativação
+
+O proprietário cria e instala um App somente no armazém privado, com Metadata: read e Contents: read/write. O App não precisa de webhook, acesso a contas, Actions ou outros repositórios. O destino permanece exclusivamente no secret existente `VAULT_REPOSITORY`; nomes, IDs e conteúdo privado não devem ser adicionados ao código público.
+
+No coletor, configure a variável `VAULT_APP_CLIENT_ID` e o secret `VAULT_APP_PRIVATE_KEY` pela interface protegida do GitHub. A criação/instalação do App e a entrada da chave exigem confirmação nativa do titular. Não copiar a chave para chat, Git, arquivo de diagnóstico ou logs. Federação OIDC sem chave exige App privado pertencente à organização do workflow; este caminho não transfere repositórios nem amplia instalações para contornar essa condição.
+
+`storage_identity.py` deriva o destino do secret, mascara seu nome antes de passá-lo à action e recusa outro proprietário ou o próprio coletor como armazém. Antes de ler/gravar, confirma pelo endpoint de instalação que o token alcança exatamente um repositório, privado e igual ao destino configurado, e lê sua revisão. Isso recusa PATs, tokens com escopo amplo e destino público. O token tem somente Contents: write nos jobs que publicam; manutenção `status`/`drill` e o preflight pedem somente leitura.
+
+Primeiro execute **Verify private storage App identity**, na `main`: valida autenticação e escopo sem alterar dados. Depois confira uma execução legítima de monitor/coleta com persistência, revisão e revogação do token, antes de retirar o PAT antigo. Não integrar a troca dos consumidores antes de a configuração protegida estar pronta. A preparação e testes offline não comprovam a instalação ou a execução real.
+
+Em falha de troca, preserve o último estado salvo e diagnostique permissões/configuração; a rotina falha explicitamente. Não registrar sucesso, usar PAT silenciosamente, aumentar escopo ou gerar tráfego para esconder a falha. O watchdog continua registrando atraso. A retirada posterior de credenciais antigas exige comprovar a ausência de consumidores. Os workflows públicos não injetam `TRIAL_READ_TOKEN`, que não está configurado neste coletor. A verificação pública de evidências usa o token efêmero do próprio job; a leitura de evidências em consumidores privados continua sem cobertura, e não justifica ampliar o App do armazém.
 
 Os logs públicos mostram contagens e o resultado da persistência. Nenhum artifact é enviado. Não adicione passos de debug que imprimam variáveis, dados do armazém, respostas HTTP ou tokens. O branch padrão contém código com acesso à credencial: revise mudanças antes de executá-las.

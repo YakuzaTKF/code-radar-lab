@@ -90,7 +90,7 @@ PYTHONPATH=collector python3 -B -m unittest discover -s tests -v
 python3 -B collector/harvest.py --catalog config/catalog.json --out .radar-output --max-repos 500 --pack-limit 96 --api-budget 1000 --search-size 100
 ```
 
-Sem armazenamento configurado, a execução local gera uma pesquisa temporária. Para persistir, configure `VAULT_REPOSITORY` e `VAULT_TOKEN` no ambiente e use `--require-storage`. No Actions, use os secrets existentes; não coloque credenciais em comandos ou arquivos versionados.
+Sem armazenamento configurado, a execução local gera uma pesquisa temporária. Para persistir, configure `VAULT_REPOSITORY` e um `VAULT_TOKEN` temporário no ambiente protegido e use `--require-storage`. No Actions, um App dedicado emite o token de armazenamento por job; veja [configuração e ativação](docs/private-storage.md#configuração-e-ativação). Não coloque credenciais em comandos ou arquivos versionados.
 
 Para preparar o modelo local e conferir os três exemplos bilíngues:
 
