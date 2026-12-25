@@ -28,8 +28,9 @@ class BudgetExhausted(SourceError):
 
 
 class SourceHTTP(SourceError):
-    def __init__(self, host, status):
+    def __init__(self, host, status, repository_blocked=False):
         self.status = status
+        self.repository_blocked = repository_blocked is True
         super().__init__(f'{host}: HTTP {status}')
 
 
@@ -65,8 +66,19 @@ def request_json(host, path, token='', params=None, before_request=None):
                 if delay.isdigit() and int(delay) <= 10:
                     time.sleep(int(delay))
                     continue
+            # Only the repository-metadata endpoint can establish a source
+            # block. Auth/quota denials elsewhere remain hard failures. Retain
+            # a boolean, never the provider's message, URL or response body.
+            blocked = False
+            if error.code == 403 and re.fullmatch(r'/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', path):
+                try:
+                    data = error.read(4097)
+                    body = json.loads(data) if len(data) <= 4096 else {}
+                    blocked = isinstance(body, dict) and isinstance(body.get('block'), dict) and body['block'].get('reason') in ('tos', 'dmca')
+                except (OSError, ValueError, TypeError):
+                    pass
             # Do not echo response bodies, queries or credentials to CI logs.
-            raise SourceHTTP(host, error.code) from None
+            raise SourceHTTP(host, error.code, repository_blocked=blocked) from None
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
             if attempt < 2:
                 time.sleep(attempt+1)

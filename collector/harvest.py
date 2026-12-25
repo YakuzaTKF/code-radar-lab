@@ -137,7 +137,16 @@ def ci_evidence(client, name, commit):
 
 
 def analyze(client, name, old):
-    metadata = client.public_repo(name)
+    try:
+        metadata = client.public_repo(name)
+    except SourceHTTP as error:
+        if error.status == 404:
+            raise SourceSkipped('source_not_found') from None
+        if error.status in (301, 308):
+            raise SourceSkipped('source_moved_requires_review') from None
+        if error.status == 403 and error.repository_blocked:
+            raise SourceSkipped('source_access_blocked_requires_review') from None
+        raise
     ref = urllib.parse.quote(metadata['default_branch'], safe='')
     try:
         commit = client.get('/repos/' + name + '/commits/' + ref)['sha']
@@ -274,8 +283,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                 errors.append({'channel': 'exploration', 'error': str(error)})
     # Preserve prior discoveries and rotate refresh work through the backlog.
     now = dt.datetime.now(dt.timezone.utc)
-    cooling = {name for name, old in previous.items() if old.get('retry_after')
-               and stamp(old['retry_after']) > now}
+    cooling = {name for name, old in previous.items() if old.get('requires_source_review')
+               or (old.get('retry_after') and stamp(old['retry_after']) > now)}
     for name in previous:
         associations.setdefault(name, set())
     seeds = [n for n in seeds if n not in cooling and (not previous.get(n, {}).get('observed_at')
@@ -345,10 +354,18 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
                     changed_count += int(not reused)
                     warnings.extend({'source': name, 'warning': w} for w in snap['warnings'])
                 except SourceSkipped as error:
-                    skipped_count += 1
-                    state[name] = {'source': name, 'observed_at': now.isoformat(),
+                    reason = str(error)
+                    skipped_count += int(reason == 'empty_repository')
+                    # Keep prior evidence/cache and its observation time. A
+                    # source availability check is not a new evidence sample.
+                    old = previous.get(name, {})
+                    state[name] = {**old, 'source': name, 'observed_at': old.get('observed_at') or now.isoformat(),
+                                   'availability_observed_at': now.isoformat(),
                                    'retry_after': (now + dt.timedelta(days=7)).isoformat(),
-                                   'skip_reason': str(error)}
+                                   'requires_source_review': reason.endswith('_requires_review'),
+                                   'skip_reason': reason}
+                    if reason != 'empty_repository':
+                        warnings.append({'source': name, 'warning': reason})
                 except BudgetExhausted:
                     quota_deferred.add(name)
                 except SourceError as error:
@@ -454,6 +471,7 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
              'core_api_requests': getattr(client, 'core_calls', None),
              'search_api_requests': getattr(client, 'search_calls', None),
              'api_budget_remaining': int(remaining()) if remaining() != float('inf') else None,
+             'unavailable_sources': sum(s.get('skip_reason', '').startswith('source_') for s in state.values()),
              'complete': not errors, 'api_requests': client.calls if type(getattr(client, 'calls', None)) is int else None}
     stats.update({'hacker_news_status': community['status'], 'hacker_news_requests': community['requests'],
                   'hacker_news_leads': len(community['leads']), 'hacker_news_cache_hits': community.get('cache_hits', 0),
