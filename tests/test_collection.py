@@ -13,6 +13,56 @@ from test_harvest import FakeAPI, PROFILE
 
 
 class CollectionTests(unittest.TestCase):
+    def test_unavailable_metadata_preserves_evidence_and_defers_without_blocking_healthy_sources(self):
+        for status, blocked, reason in [(404, False, 'source_not_found'),
+                (301, False, 'source_moved_requires_review'),
+                (403, True, 'source_access_blocked_requires_review')]:
+            with self.subTest(status=status):
+                api = FakeAPI()
+                prior = {'sample/source': {'source':'sample/source', 'observed_at':'2020-01-01T00:00:00+00:00',
+                                          'archive_path':'data/sources/old.json', 'commit':'a'*40}}
+                original = api.public_repo
+                def metadata(name):
+                    if name == 'sample/source':
+                        raise SourceHTTP('api.github.com', status, repository_blocked=blocked)
+                    return original(name)
+                profile = {**PROFILE, 'seeds':['sample/source','sample/healthy']}
+                with patch.object(api, 'public_repo', side_effect=metadata):
+                    report, state, snaps = h.harvest(api, {'profiles':[profile]}, previous=prior, pack_limit=0)
+                self.assertTrue(report['stats']['complete'])
+                self.assertEqual(report['failures'], [])
+                self.assertEqual(report['stats']['unavailable_sources'], 1)
+                self.assertEqual(state['sample/source']['archive_path'], prior['sample/source']['archive_path'])
+                self.assertEqual(state['sample/source']['observed_at'], prior['sample/source']['observed_at'])
+                self.assertEqual(state['sample/source']['skip_reason'], reason)
+                self.assertTrue(any(s['source'] == 'sample/healthy' for s in snaps))
+                def cooled_metadata(name):
+                    self.assertNotEqual(name, 'sample/source')
+                    return original(name)
+                with patch.object(api, 'public_repo', side_effect=cooled_metadata):
+                    report, _, _ = h.harvest(api, {'profiles':[PROFILE]}, previous=state, pack_limit=0)
+                self.assertEqual(report['stats']['cooldown_sources'], 1)
+
+    def test_auth_quota_and_ambiguous_denials_are_not_source_quarantines(self):
+        api = FakeAPI()
+        for status in (401, 403, 429, 500):
+            with patch.object(api, 'public_repo', side_effect=SourceHTTP('api.github.com', status)):
+                with self.assertRaises(SourceHTTP):
+                    h.analyze(api, 'sample/source', {})
+        with patch.object(api, 'get', side_effect=SourceHTTP('api.github.com', 404)):
+            with self.assertRaises(SourceHTTP):
+                h.analyze(api, 'sample/source', {})
+
+    def test_review_required_source_is_not_retried_after_cooldown_date(self):
+        api = FakeAPI()
+        prior = {'sample/source': {'observed_at':'2020-01-01T00:00:00+00:00',
+            'retry_after':'2020-01-08T00:00:00+00:00', 'requires_source_review':True,
+            'skip_reason':'source_access_blocked_requires_review'}}
+        with patch.object(api, 'public_repo', side_effect=AssertionError('blocked source requested')):
+            report, _, _ = h.harvest(api, {'profiles':[PROFILE]}, previous=prior, pack_limit=0)
+        self.assertTrue(report['stats']['complete'])
+        self.assertEqual(report['stats']['unavailable_sources'], 1)
+
     def test_oversized_tree_falls_back_to_bounded_regular_source_sampling(self):
         api = FakeAPI()
         def get(path, params=None):

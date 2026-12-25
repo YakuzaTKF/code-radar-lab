@@ -34,3 +34,9 @@ Os logs públicos mostram contagens e o resultado da persistência. Nenhum artif
 O grafo ativo respeita os tetos de 3.000.000 bytes UTF-8, 8.000 nós e 30.000 relações. A seleção inclui hipóteses com o fecho completo de suas relações de saída, prioriza o contexto atual e distribui hipóteses novas em rodadas por perfil antes do histórico recente. Um conjunto que não cabe é omitido por inteiro; `retention.omitted_nodes` e `retention.omitted_edges` registram essa seleção, e a cobertura conta somente hipóteses presentes no grafo ativo.
 
 Essa seleção limita o índice de trabalho. Snapshots imutáveis e evidências arquivadas continuam preservados e recuperáveis nas revisões de origem; nenhuma geração histórica é apagada por essa rotina. O limite de validação permanece obrigatório. Falhas de integridade usam código diagnóstico fixo, sem publicar mensagens de exceção ou dados privados.
+
+## Disponibilidade das fontes públicas
+
+Ausência (404) no endpoint de metadados de uma fonte gera espera de sete dias. Mudança de endereço (301/308) ou bloqueio explícito do repositório por ToS/DMCA exige revisão da fonte e não é repetido automaticamente. A rotina não segue redirecionamentos nem tenta contornar bloqueios. Preserva o snapshot anterior, seu horário de observação e sua referência de arquivo; registra a verificação de disponibilidade separadamente em `harvest-state`.
+
+Essas fontes ficam contabilizadas em `unavailable_sources`, com motivo e aviso privado, enquanto as fontes disponíveis continuam sendo processadas. Para liberar uma fonte movida/bloqueada, o responsável precisa revisar a referência e limpar o marcador `requires_source_review` e o prazo de espera no estado privado. Falhas de autenticação/cota, um 403 sem bloqueio explícito, falhas de conteúdo/commit e erros de formato continuam sendo falhas da coleta. `complete` indica a ausência dessas falhas na rodada; não significa cobertura integral de todas as fontes descobertas nem aprovação de adoção.

@@ -1,10 +1,12 @@
 import base64
 import datetime as dt
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('radar', Path(__file__).resolve().parents[1] / 'collector' / 'radar.py')
@@ -13,6 +15,19 @@ spec.loader.exec_module(r)
 
 
 class RadarTests(unittest.TestCase):
+    def test_only_explicit_bounded_metadata_blocks_can_be_quarantined(self):
+        for path, body, expected in [('/repos/sample/source', b'{"block":{"reason":"tos"},"message":"SECRET"}', True),
+                ('/repos/sample/source', b'{"message":"rate limit exceeded SECRET"}', False),
+                ('/repos/sample/source/commits/main', b'{"block":{"reason":"tos"}}', False),
+                ('/repos/sample/source', b'x'*4097, False)]:
+            opener = unittest.mock.MagicMock()
+            opener.open.side_effect = urllib.error.HTTPError('https://api.github.com'+path,403,'hidden',{},io.BytesIO(body))
+            with patch.object(r.urllib.request, 'build_opener', return_value=opener):
+                with self.assertRaises(r.SourceHTTP) as raised:
+                    r.request_json('api.github.com', path)
+            self.assertEqual(raised.exception.repository_blocked, expected)
+            self.assertNotIn('SECRET', str(raised.exception))
+
     def setUp(self):
         self.profile = {'id': 'alpha', 'keywords': ['terminal'], 'seeds': ['sample/source']}
         self.repo = {'private': False, 'visibility': 'public', 'description': 'terminal tools',
