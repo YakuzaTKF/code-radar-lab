@@ -57,8 +57,6 @@ def build_knowledge(previous, profiles, ideas, snapshots, decisions, now=None):
     # Preserve older hypotheses while bounding the working graph. Historical
     # generations remain independently restorable; no snapshot is deleted.
     for old in sorted(previous.get('nodes', []), key=lambda n: n.get('last_seen', ''), reverse=True):
-        if len(nodes) >= 8000:
-            break
         if old['id'] not in nodes:
             nodes[old['id']] = copy.deepcopy(old)
     for old in previous.get('edges', []):

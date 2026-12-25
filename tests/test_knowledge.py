@@ -241,6 +241,22 @@ class KnowledgeTests(unittest.TestCase):
         self.assertLessEqual(len(canonical(result)), 3000)
         self.assertEqual({n['profile'] for n in result['nodes'] if n['kind'] == 'hypothesis'}, {'one','two'})
 
+    def test_node_limit_does_not_detach_older_evidence_before_bundle_selection(self):
+        previous = empty_state()
+        previous['nodes'] = [{'id': 'context'+str(i), 'kind': 'project', 'last_seen': '2025'}
+                             for i in range(7998)] + [
+            {'id': 'hypothesis', 'kind': 'hypothesis', 'last_seen': '2026', 'profile': 'one',
+             'source': 'sample/source', 'commit': 'a'*40, 'mechanism': 'durable-state',
+             'decision': 'unreviewed', 'benefit_verified': False, 'integration_approved': False},
+            {'id': 'evidence', 'kind': 'evidence', 'last_seen': '2020'}]
+        previous['edges'] = [{'from':'hypothesis','relation':'supported_by','to':'evidence'}]
+        validate_state(previous)
+        result = build_knowledge(previous, [{'id':'one'}], {}, [], [], NOW)
+        self.assertLessEqual(len(result['nodes']), 8000)
+        self.assertIn('hypothesis', {n['id'] for n in result['nodes']})
+        self.assertIn('evidence', {n['id'] for n in result['nodes']})
+        self.assertIn(previous['edges'][0], result['edges'])
+
     def test_bundle_that_cannot_fit_never_leaves_an_unsupported_hypothesis(self):
         from learning import bound_working_graph
         state = empty_state()
