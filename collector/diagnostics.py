@@ -17,14 +17,15 @@ class SourceFormatError(SourceError):
 
 def failure_record(error, stage):
     kind = type(error).__name__
-    if kind not in {'SourceHTTP', 'StorageHTTP', 'SourceError', 'SourceFormatError',
+    if kind not in {'SourceHTTP', 'StorageHTTP', 'SourceError', 'SourceFormatError', 'KnowledgeIntegrityError',
                     'ValueError', 'KeyError', 'TypeError', 'OSError', 'AttributeError'}:
         kind = 'UnexpectedError'
     frames = [{'module': Path(f.filename).name, 'line': f.lineno}
               for f in traceback.extract_tb(error.__traceback__)
               if Path(f.filename).name in OWN_FILES][-8:]
     code = ('source_http_' + str(error.status)) if isinstance(error, SourceHTTP) else {
-        'SourceFormatError': 'source_schema_invalid', 'KeyError': 'missing_field',
+        'SourceFormatError': 'source_schema_invalid', 'KnowledgeIntegrityError': 'knowledge_integrity_invalid',
+        'KeyError': 'missing_field',
         'TypeError': 'invalid_type', 'ValueError': 'invalid_value',
         'AttributeError': 'invalid_attribute', 'OSError': 'io_failure'}.get(kind, 'request_or_internal_failure')
     return {'schema_version': 1, 'stage': stage, 'code': code, 'kind': kind,
