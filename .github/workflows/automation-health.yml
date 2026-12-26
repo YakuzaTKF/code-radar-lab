@@ -1,0 +1,26 @@
+name: Daily research automation health
+on:
+  schedule:
+    - cron: '37 9 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: daily-research-automation-health
+  cancel-in-progress: false
+jobs:
+  health:
+    if: github.repository == 'YakuzaTKF/code-radar-lab' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Record factual daily health without private storage access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B collector/automation_health.py

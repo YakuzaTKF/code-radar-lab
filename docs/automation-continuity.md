@@ -1,0 +1,9 @@
+# Continuidade da coleta
+
+O coletor mantém a cadência de 15 minutos, handoff limitado e watchdog existentes. `Daily research automation health` registra diariamente o estado real dos três workflows públicos, com IDs de execução e indicação de sucesso recente. O recibo é um dado operacional útil, não uma alteração artificial de código. A atividade diária também evita depender de um repositório público sem commits por 60 dias.
+
+O recibo não consulta o acervo privado e não publica contagens de clientes, evidências pessoais, nomes de armazenamento ou credenciais. Apenas o job diário recebe escrita no próprio repositório para o arquivo conhecido, com comparação do SHA anterior, sem force e sem retry de efeito desconhecido. Uma execução no mesmo dia não faz outro commit. Não altera fontes, filtros, gates, segredos, relógio ou dados coletados.
+
+O alerta falha se um dos workflows estiver desativado, não tiver sucesso observado, registrar data futura ou estiver sem sucesso por mais de 90 minutos. O GitHub pode atrasar cron; nenhum workflow hospedado dentro do mesmo GitHub garante recuperação se todas as execuções forem suspensas, o serviço parar ou a cota terminar. Nesse cenário é necessária uma fonte externa já autorizada de supervisão. Não criamos outro serviço, assinatura, credencial ou cron na VPS nesta entrega. O watchdog privado continua responsável pela saúde do checkpoint: sucesso de workflow público não comprova sozinho integridade do acervo.
+
+Referências oficiais consultadas em 26/12/2026: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows e https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows . A regra de inatividade de 60 dias é de repositórios públicos. Este mecanismo não modifica código diariamente nem garante perda zero de dados externos que desapareçam antes da próxima coleta.

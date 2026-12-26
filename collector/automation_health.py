@@ -1,0 +1,79 @@
+"""Publish one daily, factual public-workflow receipt. Never access the private vault."""
+import base64
+import datetime as dt
+import json
+import os
+import urllib.error
+import urllib.request
+
+REPO = 'YakuzaTKF/code-radar-lab'
+PATH = 'data/automation-health.json'
+WORKFLOWS = ('harvest.yml', 'monitor.yml', 'collection-clock.yml')
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+def report(states, runs, now):
+    rows = {}
+    for name in WORKFLOWS:
+        candidates = [r for r in runs[name] if r.get('head_branch') == 'main']
+        completed = [r for r in candidates if r.get('conclusion') == 'success']
+        latest = max(candidates, key=lambda r:r['created_at'], default=None)
+        success = max(completed, key=lambda r:r['created_at'], default=None)
+        age = None if success is None else int((now-dt.datetime.fromisoformat(success['created_at'].replace('Z','+00:00'))).total_seconds())
+        fresh = age is not None and 0 <= age <= 5400
+        rows[name] = {'enabled': states[name] == 'active', 'recent_success':fresh,
+                      'last_attempt_id':latest.get('id') if latest else None,
+                      'last_success_id':success.get('id') if success else None}
+    return {'schema_version':1, 'date':now.date().isoformat(),
+            'scope':'public_workflow_health_only', 'healthy':all(r['enabled'] and r['recent_success'] for r in rows.values()),
+            'workflows':rows}
+
+class API:
+    def __init__(self, token):
+        self.token = token
+    def request(self, path, data=None):
+        payload = None if data is None else json.dumps(data).encode()
+        req = urllib.request.Request('https://api.github.com/repos/'+REPO+path, data=payload,
+             method='GET' if data is None else 'PUT', headers={'Authorization':'Bearer '+self.token,
+             'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'kb-research-health',
+             'X-GitHub-Api-Version':'2022-11-28'})
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
+            return json.load(response)
+
+def publish(api, now):
+    try:
+        current = api.request('/contents/'+PATH+'?ref=main')
+    except urllib.error.HTTPError as error:
+        if error.code != 404: raise
+        current = None
+    if current:
+        previous = json.loads(base64.b64decode(current['content']))
+        if previous.get('date') == now.date().isoformat():
+            return {'updated':False,'healthy':previous.get('healthy') is True}
+    states, runs = {}, {}
+    for name in WORKFLOWS:
+        states[name] = api.request('/actions/workflows/'+name)['state']
+        runs[name] = api.request('/actions/workflows/'+name+'/runs?branch=main&per_page=100')['workflow_runs']
+    receipt = report(states, runs, now)
+    content = (json.dumps(receipt,indent=2,sort_keys=True)+'\n').encode()
+    update = {'branch':'main','message':'Record daily research automation health '+receipt['date'],
+              'content':base64.b64encode(content).decode()}
+    if current: update['sha'] = current['sha']
+    # A compare-and-swap on the exact file. Never retry an uncertain mutation.
+    api.request('/contents/'+PATH,update)
+    return {'updated':True,'healthy':receipt['healthy']}
+
+def main():
+    if os.environ.get('GITHUB_REPOSITORY') != REPO or os.environ.get('GITHUB_REF') != 'refs/heads/main':
+        raise ValueError('Approved repository and main required')
+    result=publish(API(os.environ['GH_TOKEN']),dt.datetime.now(dt.timezone.utc))
+    print(json.dumps(result))
+    return 0 if result['healthy'] else 1
+
+if __name__ == '__main__':
+    try: raise SystemExit(main())
+    except (OSError,ValueError,KeyError,TypeError):
+        print('{"error":"automation_health_unavailable","raw_details_logged":false}')
+        raise SystemExit(1)
