@@ -19,12 +19,40 @@ class HealthTests(unittest.TestCase):
         data=runs()
         for rows in data.values():rows[0]['head_branch']='other'
         self.assertFalse(report(dict.fromkeys(WORKFLOWS,'active'),data,NOW)['healthy'])
-    def test_same_day_does_not_create_dummy_commits(self):
+    def test_same_day_checks_health_without_dummy_commits(self):
         class Fake:
-            def request(self,path,data=None):
-                self.calls=getattr(self,'calls',0)+1
-                return {'content':base64.b64encode(json.dumps({'date':'2026-12-26','healthy':True}).encode()).decode()}
-        api=Fake();self.assertEqual(publish(api,NOW),{'updated':False,'healthy':True});self.assertEqual(api.calls,1)
+            def request(self,path,data=None,method=None):
+                if data is not None:raise AssertionError('no write or dispatch needed')
+                if '/contents/' in path:return {'content':base64.b64encode(json.dumps({'date':'2026-12-26','healthy':True}).encode()).decode()}
+                if '/runs?' in path:return {'workflow_runs':runs()[WORKFLOWS[0]]}
+                return {'state':'active'}
+        self.assertEqual(publish(Fake(),NOW),{'updated':False,'healthy':True,'recovery_requests':[]})
+    def test_inactivity_can_be_reenabled_but_deliberate_pause_is_respected(self):
+        class Fake:
+            def __init__(self,state):self.state=state;self.writes=[]
+            def request(self,path,data=None,method=None):
+                if data is not None:
+                    self.writes.append(path)
+                    if path.endswith('/enable'):self.state='active'
+                    return None
+                if '/contents/' in path:return {'content':base64.b64encode(b'{"date":"2026-12-26"}').decode()}
+                if '/runs?' in path:return {'workflow_runs':runs()[WORKFLOWS[0]]}
+                return {'state':self.state}
+        api=Fake('disabled_inactivity');publish(api,NOW);self.assertEqual(len(api.writes),3)
+        for state in ['disabled_manually','disabled_fork','disabled_by_policy']:
+            api=Fake(state);publish(api,NOW);self.assertEqual(api.writes,[])
+    def test_lost_clock_is_rescued_once_and_never_retried_on_unknown_result(self):
+        class Fake:
+            calls=0
+            def request(self,path,data=None,method=None):
+                if data is not None:
+                    self.calls+=1;assert path.endswith('collection-clock.yml/dispatches') and method=='POST';raise TimeoutError('unknown')
+                if '/contents/' in path:return {'content':base64.b64encode(b'{"date":"2026-12-26"}').decode()}
+                if '/runs?' in path:return {'workflow_runs':[]}
+                return {'state':'active'}
+        api=Fake()
+        with self.assertRaises(TimeoutError):publish(api,NOW)
+        self.assertEqual(api.calls,1)
     def test_write_uses_exact_file_sha_and_never_retries_unknown_outcome(self):
         class Fake:
             writes=0

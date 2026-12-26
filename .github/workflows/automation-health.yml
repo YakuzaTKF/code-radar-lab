@@ -1,7 +1,7 @@
 name: Daily research automation health
 on:
   schedule:
-    - cron: '37 9 * * *'
+    - cron: '37 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
-      actions: read
+      actions: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

@@ -33,14 +33,14 @@ def report(states, runs, now):
 class API:
     def __init__(self, token):
         self.token = token
-    def request(self, path, data=None):
+    def request(self, path, data=None, method=None):
         payload = None if data is None else json.dumps(data).encode()
         req = urllib.request.Request('https://api.github.com/repos/'+REPO+path, data=payload,
-             method='GET' if data is None else 'PUT', headers={'Authorization':'Bearer '+self.token,
+             method=method or ('GET' if data is None else 'PUT'), headers={'Authorization':'Bearer '+self.token,
              'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'kb-research-health',
              'X-GitHub-Api-Version':'2022-11-28'})
         with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
-            return json.load(response)
+            return None if response.status == 204 else json.load(response)
 
 def publish(api, now):
     try:
@@ -48,15 +48,32 @@ def publish(api, now):
     except urllib.error.HTTPError as error:
         if error.code != 404: raise
         current = None
-    if current:
-        previous = json.loads(base64.b64decode(current['content']))
-        if previous.get('date') == now.date().isoformat():
-            return {'updated':False,'healthy':previous.get('healthy') is True}
     states, runs = {}, {}
     for name in WORKFLOWS:
         states[name] = api.request('/actions/workflows/'+name)['state']
         runs[name] = api.request('/actions/workflows/'+name+'/runs?branch=main&per_page=100')['workflow_runs']
+    recovery=[]
+    for name in WORKFLOWS:
+        # Respect deliberate stops and policy disablement. Only undo platform inactivity.
+        if states[name] == 'disabled_inactivity':
+            api.request('/actions/workflows/'+name+'/enable', {}, method='PUT')
+            states[name]=api.request('/actions/workflows/'+name)['state']
+            recovery.append('inactivity_enable:'+name)
+    active={'queued','in_progress','waiting','pending','requested'}
+    clock=runs['collection-clock.yml']
+    latest=max((r for r in clock if r.get('head_branch')=='main'),key=lambda r:r['created_at'],default=None)
+    age=None if latest is None else (now-dt.datetime.fromisoformat(latest['created_at'].replace('Z','+00:00'))).total_seconds()
+    busy=any(r.get('head_branch')=='main' and r.get('status') in active for rows in runs.values() for r in rows)
+    if states['collection-clock.yml']=='active' and not busy and (age is None or age>=1800):
+        api.request('/actions/workflows/collection-clock.yml/dispatches',{'ref':'main','inputs':{}},method='POST')
+        recovery.append('clock_handoff_requested')
     receipt = report(states, runs, now)
+    receipt['recovery_requests']=recovery
+    if current:
+        previous=json.loads(base64.b64decode(current['content']))
+        if previous.get('date')==now.date().isoformat():
+            return {'updated':False,'healthy':receipt['healthy'],'recovery_requests':recovery}
+
     content = (json.dumps(receipt,indent=2,sort_keys=True)+'\n').encode()
     update = {'branch':'main','message':'Record daily research automation health '+receipt['date'],
               'content':base64.b64encode(content).decode()}
