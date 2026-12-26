@@ -23,7 +23,7 @@ class HealthTests(unittest.TestCase):
         class Fake:
             def request(self,path,data=None,method=None):
                 if data is not None:raise AssertionError('no write or dispatch needed')
-                if '/contents/' in path:return {'content':base64.b64encode(json.dumps({'date':'2026-12-26','healthy':True}).encode()).decode()}
+                if '/contents/' in path:return {'content':base64.b64encode(json.dumps(report(dict.fromkeys(WORKFLOWS,'active'),runs(),NOW)).encode()).decode()}
                 if '/runs?' in path:return {'workflow_runs':runs()[WORKFLOWS[0]]}
                 return {'state':'active'}
         self.assertEqual(publish(Fake(),NOW),{'updated':False,'healthy':True,'recovery_requests':[]})
@@ -35,10 +35,10 @@ class HealthTests(unittest.TestCase):
                     self.writes.append(path)
                     if path.endswith('/enable'):self.state='active'
                     return None
-                if '/contents/' in path:return {'content':base64.b64encode(b'{"date":"2026-12-26"}').decode()}
+                if '/contents/' in path:return {'sha':'exact','content':base64.b64encode(json.dumps(report(dict.fromkeys(WORKFLOWS,self.state),runs(),NOW)).encode()).decode()}
                 if '/runs?' in path:return {'workflow_runs':runs()[WORKFLOWS[0]]}
                 return {'state':self.state}
-        api=Fake('disabled_inactivity');publish(api,NOW);self.assertEqual(len(api.writes),3)
+        api=Fake('disabled_inactivity');publish(api,NOW);self.assertEqual(len(api.writes),4)
         for state in ['disabled_manually','disabled_fork','disabled_by_policy']:
             api=Fake(state);publish(api,NOW);self.assertEqual(api.writes,[])
     def test_lost_clock_is_rescued_once_and_never_retried_on_unknown_result(self):
@@ -49,10 +49,24 @@ class HealthTests(unittest.TestCase):
                     self.calls+=1;assert path.endswith('collection-clock.yml/dispatches') and method=='POST';raise TimeoutError('unknown')
                 if '/contents/' in path:return {'content':base64.b64encode(b'{"date":"2026-12-26"}').decode()}
                 if '/runs?' in path:return {'workflow_runs':[]}
-                return {'state':'active'}
+                return {'state':'active' if 'collection-clock' in path else 'disabled_manually'}
         api=Fake()
         with self.assertRaises(TimeoutError):publish(api,NOW)
         self.assertEqual(api.calls,1)
+    def test_missing_watchdog_is_rescued_without_restarting_active_collection(self):
+        class Fake:
+            calls=[]
+            def request(self,path,data=None,method=None):
+                if data is not None:
+                    if path.endswith('monitor.yml/dispatches'):self.calls.append(path);raise TimeoutError('unknown')
+                    raise AssertionError(path)
+                if '/contents/' in path:return {'sha':'exact','content':base64.b64encode(b'{"date":"2026-12-25"}').decode()}
+                if 'monitor.yml/runs?' in path:return {'workflow_runs':[]}
+                if '/runs?' in path:return {'workflow_runs':[{**runs()[WORKFLOWS[0]][0],'status':'in_progress'}]}
+                return {'state':'active'}
+        api=Fake()
+        with self.assertRaises(TimeoutError):publish(api,NOW)
+        self.assertEqual(len(api.calls),1)
     def test_write_uses_exact_file_sha_and_never_retries_unknown_outcome(self):
         class Fake:
             writes=0

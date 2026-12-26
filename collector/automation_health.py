@@ -60,6 +60,13 @@ def publish(api, now):
             states[name]=api.request('/actions/workflows/'+name)['state']
             recovery.append('inactivity_enable:'+name)
     active={'queued','in_progress','waiting','pending','requested'}
+    monitor=runs['monitor.yml']
+    monitor_latest=max((r for r in monitor if r.get('head_branch')=='main'),key=lambda r:r['created_at'],default=None)
+    monitor_age=None if monitor_latest is None else (now-dt.datetime.fromisoformat(monitor_latest['created_at'].replace('Z','+00:00'))).total_seconds()
+    monitor_busy=any(r.get('head_branch')=='main' and r.get('status') in active for r in monitor)
+    if states['monitor.yml']=='active' and not monitor_busy and (monitor_age is None or monitor_age>=1800):
+        api.request('/actions/workflows/monitor.yml/dispatches',{'ref':'main','inputs':{}},method='POST')
+        recovery.append('watchdog_requested')
     clock=runs['collection-clock.yml']
     latest=max((r for r in clock if r.get('head_branch')=='main'),key=lambda r:r['created_at'],default=None)
     age=None if latest is None else (now-dt.datetime.fromisoformat(latest['created_at'].replace('Z','+00:00'))).total_seconds()
@@ -71,7 +78,8 @@ def publish(api, now):
     receipt['recovery_requests']=recovery
     if current:
         previous=json.loads(base64.b64decode(current['content']))
-        if previous.get('date')==now.date().isoformat():
+        flags=lambda value:{name:(row.get('enabled'),row.get('recent_success')) for name,row in value.get('workflows',{}).items()}
+        if previous.get('date')==now.date().isoformat() and previous.get('healthy')==receipt['healthy'] and flags(previous)==flags(receipt) and not recovery:
             return {'updated':False,'healthy':receipt['healthy'],'recovery_requests':recovery}
 
     content = (json.dumps(receipt,indent=2,sort_keys=True)+'\n').encode()
