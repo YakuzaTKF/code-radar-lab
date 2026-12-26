@@ -1,6 +1,6 @@
 {
   "date": "2026-12-26",
-  "healthy": false,
+  "healthy": true,
   "recovery_requests": [],
   "schema_version": 1,
   "scope": "public_workflow_health_only",
@@ -14,14 +14,14 @@
     "harvest.yml": {
       "enabled": true,
       "last_attempt_id": 51962911331,
-      "last_success_id": 51961187656,
+      "last_success_id": 51962911331,
       "recent_success": true
     },
     "monitor.yml": {
       "enabled": true,
-      "last_attempt_id": 51924027813,
-      "last_success_id": 51924027813,
-      "recent_success": false
+      "last_attempt_id": 51963795143,
+      "last_success_id": 51963795143,
+      "recent_success": true
     }
   }
 }
