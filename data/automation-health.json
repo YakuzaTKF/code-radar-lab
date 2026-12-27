@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-26",
-  "healthy": true,
+  "date": "2026-12-27",
+  "healthy": false,
   "recovery_requests": [
     "watchdog_requested"
   ],
@@ -9,21 +9,21 @@
   "workflows": {
     "collection-clock.yml": {
       "enabled": true,
-      "last_attempt_id": 52026993266,
-      "last_success_id": 52024562141,
+      "last_attempt_id": 52067972305,
+      "last_success_id": 52064938146,
       "recent_success": true
     },
     "harvest.yml": {
       "enabled": true,
-      "last_attempt_id": 52026975551,
-      "last_success_id": 52026975551,
+      "last_attempt_id": 52067960733,
+      "last_success_id": 52067960733,
       "recent_success": true
     },
     "monitor.yml": {
       "enabled": true,
-      "last_attempt_id": 52022282454,
-      "last_success_id": 52022282454,
-      "recent_success": true
+      "last_attempt_id": 52045627364,
+      "last_success_id": 52045627364,
+      "recent_success": false
     }
   }
 }
