@@ -9,20 +9,20 @@
   "workflows": {
     "collection-clock.yml": {
       "enabled": true,
-      "last_attempt_id": 52214150783,
-      "last_success_id": 52210528535,
+      "last_attempt_id": 52293788432,
+      "last_success_id": 52288986736,
       "recent_success": true
     },
     "harvest.yml": {
       "enabled": true,
-      "last_attempt_id": 52214133598,
-      "last_success_id": 52214133598,
+      "last_attempt_id": 52293752730,
+      "last_success_id": 52291283103,
       "recent_success": true
     },
     "monitor.yml": {
       "enabled": true,
-      "last_attempt_id": 52200095919,
-      "last_success_id": 52200095919,
+      "last_attempt_id": 52254396785,
+      "last_success_id": 52254396785,
       "recent_success": false
     }
   }
