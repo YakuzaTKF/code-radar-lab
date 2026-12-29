@@ -31,7 +31,7 @@ from community import collect_hacker_news, active_leads
 from refresh import reuse_context
 from license_policy import validate_license_evidence, resolve_license
 from library_maturity import validate_targets, targeted_order, library_health, task_questions
-from production import (unanswered_scopes, retry_lane, priority_paths, reinvestigation_paths,
+from production import (unanswered_scopes, uncovered_scopes, retry_lane, priority_paths, reinvestigation_paths,
                         reinvestigation_queue, productivity, task_reference_paths)
 from research_state import expand_contexts
 
@@ -222,7 +222,8 @@ def harvest(client, catalog, previous=None, max_repos=40, pack_limit=8, routing_
         raise ValueError('Invalid exploration configuration')
     private_profiles = validate({'profiles': routing_profiles}) if routing_profiles else []
     previous = expand_contexts(previous or {})
-    unanswered = unanswered_scopes(previous_libraries, task_evaluations)
+    unanswered = (unanswered_scopes(previous_libraries, task_evaluations)
+                  | uncovered_scopes(previous_libraries, private_profiles))
     targets=validate_targets(coverage_targets or {}, private_profiles)
     associations, errors, warnings = {}, [], []
     if community['status'] in ('partial', 'unavailable'):
@@ -507,6 +508,8 @@ def persist(vault, report, state, snapshots, profiles, memory=None, leads=None,
     files['data/research-agenda.json'] = agenda_summary(profiles, routes)
     priorities={identity:{q['request']['pillar'] for q in doc.get('questions',[])}
                 for identity,doc in (task_documents or {}).items()}
+    for identity, pillar in uncovered_scopes(previous_libraries, profiles):
+        priorities.setdefault(identity, set()).add(pillar)
     targets=validate_targets(coverage_targets or {},profiles)
     preferred_sources={p['id']:{t['source'] for t in targets if t['profile']==p['id']
                        and t['pillar'] in priorities.get(p['id'],())} for p in profiles}
@@ -742,5 +745,6 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
 
 

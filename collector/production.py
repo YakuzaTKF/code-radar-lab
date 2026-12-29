@@ -13,6 +13,28 @@ RETRY_REASONS = {
 }
 
 
+def uncovered_scopes(libraries, profiles, now=None):
+    """Prioritize empty fresh fronts even when no task question was recorded yet."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    missing = set()
+    for profile in profiles:
+        identity = profile['id']
+        index = (libraries or {}).get(identity, {})
+        if index and index.get('profile') != identity:
+            continue
+        covered = set()
+        configured = {p['id'] for p in profile.get('pillars', [])}
+        for card in index.get('cards', []):
+            try:
+                fresh = 0 <= (now-utc(card['observed_at'])).total_seconds() <= 30*86400
+            except (KeyError, ValueError, TypeError):
+                fresh = False
+            if fresh:
+                covered.update(configured.intersection(card.get('pillars', [])))
+        missing.update((identity, pillar) for pillar in configured-covered)
+    return missing
+
+
 def unanswered_scopes(libraries, evaluations):
     result = set()
     for profile, doc in (evaluations or {}).items():
@@ -188,3 +210,4 @@ def productivity(libraries, evaluations, previous_evaluations, previous=None, st
         'tasks_with_references': answered, 'task_count': total, 'matched_prior_queries': matched,
         'newly_answered_tasks': added, 'task_regressions': regressed,
         'retrieval_is_not_correctness': True, 'product_benefit_verified': False}
+

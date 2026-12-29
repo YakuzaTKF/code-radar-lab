@@ -5,8 +5,8 @@ from pathlib import PurePosixPath
 import re
 from radar import safe_source_path, SourceError, BudgetExhausted
 
-PACK_VERSION = 5
-CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp', '.sql', '.tf', '.yaml', '.yml'}
+PACK_VERSION = 6
+CODE = {'.py', '.rs', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.go', '.cs', '.ps1', '.sh', '.c', '.h', '.cpp', '.sql', '.tf', '.yaml', '.yml'}
 OMIT = {'node_modules', 'vendor', 'dist', 'build', 'target', 'assets', 'media', '.git', 'fixtures', '__snapshots__'}
 SECRET = re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bAKIA[A-Z0-9]{16}\b')
 TEST_PATH = re.compile(r'(^|/)(tests?|testing|__tests__|t/(?:unit|integration))/|[._](tests?|specs?)\.', re.I)
@@ -19,7 +19,7 @@ def eligible(path):
         return False
     p = PurePosixPath(path)
     return (p.suffix.lower() in CODE and not any(x in OMIT for x in p.parts)
-            and not p.name.lower().endswith(('.min.js', '.d.ts', '.generated.ts'))
+            and not p.name.lower().endswith(('.min.js', '.min.mjs', '.min.cjs', '.d.ts', '.generated.ts'))
             and not any(x.startswith('.env') for x in p.parts))
 
 
@@ -188,4 +188,5 @@ def pack(client, name, commit, entries, keywords, max_chars=30_000, preferred_pa
             'integration_approved': False, 'license_review_required': True,
             'characters': used, 'estimated_tokens_chars_div_4': (used + 3)//4,
             'token_estimate_is_exact': False, 'files': documents, 'skipped': skipped}
+
 
