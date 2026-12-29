@@ -51,6 +51,30 @@ MECHANISMS = {
 
 # Operation-wide mechanisms; only generic public vocabulary is searched.
 MECHANISMS.update({
+    'media-playback': {
+        'terms': ['player', 'video', 'audio', 'error', 'timeout', 'resume', 'play', 'pause', 'duration', 'frame', 'quality'],
+        'required_terms': ['player', 'video', 'audio'],
+        'evidence_terms': ['player', 'video', 'audio'],
+        'query': 'html media player audio error recovery resume',
+        'idea': 'Estudar reprodução e recuperação limitada de mídia no navegador.',
+        'question': 'Como o player trata erro, interrupção e retomada de áudio ou vídeo sem duplicar a reprodução?',
+        'experiment': 'Usar mídia sintética local e doubles para erro, pausa e retomada; conferir duração, estado e tentativas limitadas.'},
+    'accessible-navigation': {
+        'terms': ['accessibility', 'keyboard', 'focus', 'aria', 'tabindex', 'tabbable', 'dialog', 'escape'],
+        'required_terms': ['keyboard', 'focus', 'aria', 'tabindex'],
+        'evidence_terms': ['keyboard', 'focus', 'aria', 'tabindex'],
+        'query': 'web keyboard focus aria accessible navigation',
+        'idea': 'Estudar navegação acessível por teclado e gerenciamento de foco.',
+        'question': 'Como a interface mantém foco, teclado e semântica ARIA ao abrir, fechar e navegar entre controles?',
+        'experiment': 'Testar Tab, Shift+Tab, Escape e retorno do foco em controles sintéticos, sem mudar o produto automaticamente.'},
+    'client-search': {
+        'terms': ['search', 'index', 'query', 'cache', 'tokenize', 'document', 'result', 'filter', 'ranking'],
+        'required_terms': ['search', 'query', 'tokenize'],
+        'evidence_terms': ['search', 'query', 'tokenize'],
+        'query': 'client side document search index ranking',
+        'idea': 'Estudar indexação e recuperação de documentos na busca do navegador.',
+        'question': 'Como a busca encontra documentos e mantém resultados coerentes com consultas, filtros e atualizações do índice?',
+        'experiment': 'Comparar consultas fixas num catálogo sintético com documentos incluídos e removidos; medir relevância e latência.'},
     'test-isolation': {
         'terms': ['test', 'fixture', 'collect', 'marker', 'select', 'dependency', 'workflow', 'probe', 'download'],
         'evidence_terms': ['fixture', 'collect', 'marker', 'pytest', 'deselect'],
@@ -351,4 +375,5 @@ def brief(results, stats):
                 k: card[k] for k in ('id','idea','source','track','why_this_project','evidence_level','blockers','experiment','decision')})
                 for identity,card in chosen],
             'requires_owner_reading_long_report': False, 'integration_approved': False}
+
 

@@ -74,7 +74,10 @@
         "FFmpeg/FFmpeg",
         "Breakthrough/PySceneDetect",
         "slhck/ffmpeg-normalize",
-        "PyAV-Org/PyAV"
+        "PyAV-Org/PyAV",
+        "videojs/video.js",
+        "video-dev/hls.js",
+        "sampotts/plyr"
       ],
       "queries": [
         "ffmpeg video processing language:Python stars:>=100",
@@ -90,10 +93,14 @@
         "dashboard",
         "accessibility"
       ],
-      "seeds": [],
+      "seeds": [
+        "dequelabs/axe-core",
+        "focus-trap/focus-trap"
+      ],
       "queries": [
         "react form validation accessibility stars:>=100",
-        "react analytics dashboard license:mit stars:>=100"
+        "react analytics dashboard license:mit stars:>=100",
+        "web keyboard focus aria navigation stars:>=50"
       ]
     },
     {
@@ -182,10 +189,12 @@
         "metadata"
       ],
       "seeds": [
-        "GoogleChrome/lighthouse"
+        "GoogleChrome/lighthouse",
+        "nextapps-de/flexsearch"
       ],
       "queries": [
-        "sitemap canonical content search stars:>=20"
+        "sitemap canonical content search stars:>=20",
+        "client side document search index javascript stars:>=100"
       ]
     },
     {
@@ -260,3 +269,4 @@
     "enabled": true
   }
 }
+

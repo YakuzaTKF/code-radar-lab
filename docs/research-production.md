@@ -38,6 +38,24 @@ O indicador por minuto usa somente o tempo de descoberta/análise/empacotamento.
 
 ## Validação offline
 
+### Cobertura de navegação e mídia web
+
+O agendamento também prioriza frentes sem cartões frescos, mesmo quando ainda não
+há pergunta de tarefa cadastrada. Essa prioridade usa o perfil e a frente existentes;
+não fabrica consultas reais, rótulos de precisão nem aprovação de fontes. A faixa de
+alvos continua limitada e respeita os cooldowns e o orçamento total.
+
+Os mecanismos de reprodução de mídia, navegação acessível e busca de documentos
+possuem vocabulário e âncoras de implementação próprios. Isso evita depender apenas
+de mecanismos genéricos de qualidade, permissões e cache para essas frentes. Novos
+alvos ainda precisam apresentar código, licença, CI e relevância na mesma passagem;
+os limiares semânticos não foram reduzidos para preencher índices.
+
+O pacote versão 6 reconhece módulos `.mjs` e `.cjs`, preservando as exclusões de
+bundles minificados, código gerado, diretórios de build e arquivos sensíveis.
+Referências novas e utilidade só são declaradas após a coleta e a avaliação real.
+
 Na fila sintética de 60 fontes, com o mesmo orçamento de 225 chamadas e as mesmas respostas locais, o agendador anterior produziu 10 pacotes e analisou 46 fontes. O novo produziu 25 pacotes e analisou 31 fontes, usando 224 chamadas: mais orçamento foi dirigido à leitura de evidências. Esse ensaio compara a distribuição de chamadas, usa fixtures e não comprova rendimento ou qualidade no acervo real.
 
 Os testes exercitam reserva sob concorrência, teto físico de chamadas, persistência/releitura do cache, contexto comprimido inválido, prioridade por corpus/frente, limites da reinvestigação, escolha de testes relacionados, dependências locais e deduplicação das medições. O efeito real deve ser conferido nas próximas coletas privadas, incluindo regressões das consultas e qualidade das evidências.
+
