@@ -15,6 +15,13 @@ from test_library import index, request, NOW
 
 
 class RetrievalResilience(unittest.TestCase):
+    def test_real_model_smoke_fixture_obeys_evidence_contract(self):
+        from semantic_smoke import library_check
+        class Encoder:
+            def encode(self, texts):
+                return [[1., 0.] for _ in texts]
+        library_check(Encoder())
+
     def test_invalid_or_partial_semantic_output_really_falls_back(self):
         idx = index()
         other = copy.deepcopy(idx['cards'][0]); other['id'] = 'b'*20
