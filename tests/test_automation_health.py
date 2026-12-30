@@ -11,6 +11,40 @@ class HealthTests(unittest.TestCase):
         value=report(dict.fromkeys(WORKFLOWS,'active'),runs(),NOW)
         self.assertTrue(value['healthy'])
         self.assertNotIn('vault',json.dumps(value));self.assertNotIn('token',json.dumps(value))
+    def test_recent_failure_cannot_be_hidden_by_an_older_success_or_pending_retry(self):
+        data=runs()
+        data['harvest.yml'] = [
+            {'id':3,'head_branch':'main','created_at':NOW.isoformat(),'status':'queued','conclusion':None},
+            {'id':2,'head_branch':'main','created_at':(NOW-dt.timedelta(seconds=10)).isoformat(),'conclusion':'failure'},
+            *data['harvest.yml']]
+        value=report(dict.fromkeys(WORKFLOWS,'active'),data,NOW)
+        self.assertFalse(value['healthy'])
+        self.assertTrue(value['workflows']['harvest.yml']['recent_success'])
+        self.assertTrue(value['workflows']['harvest.yml']['latest_terminal_failed'])
+        data['harvest.yml'][0].update(status='completed',conclusion='success')
+        self.assertTrue(report(dict.fromkeys(WORKFLOWS,'active'),data,NOW)['healthy'])
+
+    def test_expected_cancelled_clock_successor_does_not_erase_a_real_success(self):
+        data=runs()
+        data['collection-clock.yml'].insert(0,{'id':2,'head_branch':'main',
+            'created_at':NOW.isoformat(),'conclusion':'cancelled'})
+        self.assertTrue(report(dict.fromkeys(WORKFLOWS,'active'),data,NOW)['healthy'])
+
+    def test_same_day_new_failure_refreshes_the_receipt(self):
+        class Fake:
+            def __init__(self):self.writes=[]
+            def request(self,path,data=None,method=None):
+                if data is not None:self.writes.append((path,data));return None
+                if '/contents/' in path:return {'sha':'exact','content':base64.b64encode(json.dumps(report(dict.fromkeys(WORKFLOWS,'active'),runs(),NOW)).encode()).decode()}
+                if '/runs?' in path:
+                    rows=runs()[WORKFLOWS[0]]
+                    if 'harvest.yml' in path:rows=[{'id':2,'head_branch':'main','created_at':NOW.isoformat(),'conclusion':'failure'},*rows]
+                    return {'workflow_runs':rows}
+                return {'state':'active'}
+        api=Fake();result=publish(api,NOW)
+        self.assertFalse(result['healthy']);self.assertEqual(len(api.writes),1)
+        self.assertEqual(api.writes[0][1]['sha'],'exact')
+
     def test_stale_missing_disabled_and_future_do_not_claim_health(self):
         for age in (5401,-60):self.assertFalse(report(dict.fromkeys(WORKFLOWS,'active'),runs(age),NOW)['healthy'])
         self.assertFalse(report(dict.fromkeys(WORKFLOWS,'disabled_inactivity'),runs(),NOW)['healthy'])
@@ -81,3 +115,4 @@ class HealthTests(unittest.TestCase):
         api=Fake()
         with self.assertRaises(TimeoutError):publish(api,NOW)
         self.assertTrue(api.assertion);self.assertEqual(api.writes,1)
+
