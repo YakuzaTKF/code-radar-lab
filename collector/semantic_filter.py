@@ -10,6 +10,8 @@ import math
 import os
 from pathlib import Path
 import re
+import threading
+from collections import OrderedDict
 
 from context_pack import implementation_document
 from discovery import MECHANISMS, select_diverse
@@ -34,6 +36,38 @@ def checksum(path):
     return value.hexdigest()
 
 
+class EmbeddingCache:
+    """Bound retained embeddings, including when a single call exceeds capacity."""
+    def __init__(self, max_items=1024):
+        if type(max_items) is not int or max_items < 1:
+            raise ValueError('Invalid embedding cache capacity')
+        self.max_items = max_items
+        self.values = OrderedDict()
+        self.lock = threading.Lock()
+
+    def encode(self, texts, encode_batch):
+        with self.lock:
+            values = {}
+            for text in dict.fromkeys(texts):
+                if text in self.values:
+                    values[text] = self.values[text]
+                    self.values.move_to_end(text)
+            missing = [text for text in dict.fromkeys(texts) if text not in values]
+            for offset in range(0, len(missing), 16):
+                batch = missing[offset:offset+16]
+                vectors = encode_batch(batch)
+                if len(vectors) != len(batch):
+                    raise ValueError('Semantic batch size mismatch')
+                for text, vector in zip(batch, vectors):
+                    values[text] = vector
+                    self.values[text] = vector
+                    self.values.move_to_end(text)
+                    while len(self.values) > self.max_items:
+                        self.values.popitem(last=False)
+            # Per-call values preserve order/duplicates even after LRU eviction.
+            return [values[text] for text in texts]
+
+
 class LocalEncoder:
     def __init__(self, directory):
         import numpy as np
@@ -53,25 +87,23 @@ class LocalEncoder:
         self.tokenizer = Tokenizer.from_file(str(root/'tokenizer.json'))
         self.tokenizer.enable_truncation(max_length=128)
         self.tokenizer.enable_padding(pad_id=0, pad_token='[PAD]')
-        self.cache = {}
+        self.cache = EmbeddingCache()
 
     def encode(self, texts):
-        missing = list(dict.fromkeys(t for t in texts if t not in self.cache))
-        for offset in range(0, len(missing), 16):
-            batch = missing[offset:offset+16]
-            encoded = self.tokenizer.encode_batch(batch)
-            inputs = {name: self.np.asarray([getattr(x, attr) for x in encoded], dtype=self.np.int64)
-                      for name, attr in [('input_ids','ids'), ('attention_mask','attention_mask'), ('token_type_ids','type_ids')]}
-            feed = {x.name: inputs[x.name] for x in self.session.get_inputs()}
-            tokens = self.session.run(None, feed)[0]
-            mask = inputs['attention_mask'][..., None].astype(self.np.float32)
-            pooled = (tokens*mask).sum(axis=1)/self.np.maximum(mask.sum(axis=1), 1e-9)
-            pooled /= self.np.maximum(self.np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9)
-            for text, vector in zip(batch, pooled):
-                if not self.np.isfinite(vector).all():
-                    raise ValueError('Semantic model produced nonfinite embeddings')
-                self.cache[text] = vector.tolist()
-        return [self.cache[t] for t in texts]
+        return self.cache.encode(texts, self._encode_batch)
+
+    def _encode_batch(self, batch):
+        encoded = self.tokenizer.encode_batch(batch)
+        inputs = {name: self.np.asarray([getattr(x, attr) for x in encoded], dtype=self.np.int64)
+                  for name, attr in [('input_ids','ids'), ('attention_mask','attention_mask'), ('token_type_ids','type_ids')]}
+        feed = {x.name: inputs[x.name] for x in self.session.get_inputs()}
+        encoded_tokens = self.session.run(None, feed)[0]
+        mask = inputs['attention_mask'][..., None].astype(self.np.float32)
+        pooled = (encoded_tokens*mask).sum(axis=1)/self.np.maximum(mask.sum(axis=1), 1e-9)
+        pooled /= self.np.maximum(self.np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9)
+        if not self.np.isfinite(pooled).all():
+            raise ValueError('Semantic model produced nonfinite embeddings')
+        return pooled.tolist()
 
 
 def cosine(a, b):
@@ -215,3 +247,4 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--prepare', required=True)
     prepare(parser.parse_args().prepare)
+

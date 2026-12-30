@@ -4,20 +4,39 @@ import json
 import math
 import statistics
 import time
+import datetime as dt
 from pathlib import Path
-from research_library import retrieve, digest, HEX
+from research_library import retrieve, digest, HEX, utc
+from semantic_filter import POLICY
 
 
 def evaluate(index,cases,encoder=None,now=None):
     if not isinstance(cases,list) or not 1<=len(cases)<=500:raise ValueError('Invalid evaluation cases')
+    now=now or dt.datetime.now(dt.timezone.utc)
+    current={c['id']:c for c in index['cards']}
+    ids=[c.get('id') for c in cases]
+    if any(not isinstance(identity,str) or not identity for identity in ids) or len(set(ids))!=len(ids):
+        raise ValueError('Evaluation case IDs must be unique')
     rows=[]
     for case in cases:
+        if not isinstance(case.get('expected_ids'),list) or len(set(case['expected_ids']))!=len(case['expected_ids']):
+            raise ValueError('Expected references must be a unique list')
         expected=set(case['expected_ids'])
         labels=case.get('expected_commits',{})
         if not isinstance(labels,dict) or not set(labels)<=expected or not all(HEX.fullmatch(v) for v in labels.values()):
             raise ValueError('Invalid evaluation source revisions')
-        current={c['id']:c['commit'] for c in index['cards']}
-        stale=any(current.get(identity)!=commit for identity,commit in labels.items()) or not expected <= set(current)
+        reasons=[]
+        if not expected <= set(current):reasons.append('expected_reference_missing')
+        if any(current.get(identity,{}).get('commit')!=commit for identity,commit in labels.items()):
+            reasons.append('expected_source_revision_changed')
+        present=[current[i] for i in expected if i in current]
+        if any(c.get('policy')!=POLICY or c.get('status')!='screened_hypothesis' for c in present):
+            reasons.append('expected_reference_policy_ineligible')
+        if any(case['request'].get('pillar') not in c['pillars'] for c in present):
+            reasons.append('expected_reference_outside_pillar')
+        if any(not 0 <= (now-utc(c['observed_at'])).total_seconds() <= 30*86400 for c in present):
+            reasons.append('expected_reference_not_fresh')
+        stale=bool(reasons)
         started=time.perf_counter();result=retrieve(index,case['request'],encoder,now=now)
         elapsed=(time.perf_counter()-started)*1000
         found=[c['id'] for c in result['items']]
@@ -29,6 +48,7 @@ def evaluate(index,cases,encoder=None,now=None):
             'recall_at_k':hit/len(expected) if expected and not stale else None,
             'precision_at_k':hit/len(found) if found and not stale else None,
             'label_revision_mismatch':stale,
+            'noncomparable_reasons':reasons,
             'reciprocal_rank':1/min(ranks) if ranks and not stale else (0 if expected and not stale else None),
             'ndcg_at_k':dcg/ideal if ideal and not stale else None,
             'false_acceptance':bool(found) if not expected else None,
@@ -38,7 +58,14 @@ def evaluate(index,cases,encoder=None,now=None):
     positives=[r for r in rows if r['expected'] and not r['label_revision_mismatch']]
     latencies=sorted(r['latency_ms'] for r in rows)
     negatives=[r for r in rows if not r['expected']]
+    comparable=[r for r in rows if not r['label_revision_mismatch']]
     return {'schema_version':1,'cases':rows,'case_count':len(rows),
+        'observed_at':now.isoformat(),
+        'evaluation_status':'complete_for_supplied_labels' if len(comparable)==len(rows)
+            else 'partially_comparable' if comparable else 'no_comparable_cases',
+        'comparable_case_count':len(comparable),'comparable_positive_cases':len(positives),
+        'noncomparable_case_count':len(rows)-len(comparable),
+        'comparable_case_fraction':len(comparable)/len(rows),
         'corpus_digest':digest(index),'label_revision_mismatch_cases':sum(r['label_revision_mismatch'] for r in rows),
         'mrr_at_k':sum(r['reciprocal_rank'] for r in positives)/len(positives) if positives else None,
         'ndcg_at_k':sum(r['ndcg_at_k'] for r in positives)/len(positives) if positives else None,
@@ -79,3 +106,4 @@ def main():
 
 
 if __name__=='__main__':main()
+

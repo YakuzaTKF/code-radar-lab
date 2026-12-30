@@ -67,6 +67,7 @@ def run(index, manifest, encoder=None, now=None, labels=None):
             cases.append({'id': row['id'], 'request': row['request'], 'expected_ids': expected,
                           'expected_commits': {i: cards[i]['commit'] for i in expected}})
         result['labeled_evaluation'] = evaluate(index, cases, encoder, now)
+        result['labels_digest'] = digest(labels)
         result['status'] = 'labeled_measurements_available'
         result['label_origin'] = labels['label_origin']
         result['labels_are_independently_verified'] = False
@@ -84,6 +85,11 @@ def compare(baseline, candidate):
     if not a or not b:
         return {'status': 'unlabeled_observation_comparison', 'latency': latency,
                 'retrieval_quality': None, 'promotion_approved': False, 'causal_benefit_verified': False}
+    if (not baseline.get('labels_digest') or baseline.get('labels_digest')!=candidate.get('labels_digest')):
+        raise ValueError('Comparison requires identical bound labels')
+    cohort=lambda report:{r['id'] for r in report['cases'] if not r['label_revision_mismatch']}
+    if cohort(a)!=cohort(b):
+        raise ValueError('Comparison requires identical comparable cases')
     metrics = ('mean_recall_at_k', 'mrr_at_k', 'ndcg_at_k', 'false_acceptance_rate', 'p95_latency_ms')
     return {'status': 'descriptive_comparison', 'deltas': {k: b[k]-a[k] if a[k] is not None and b[k] is not None else None for k in metrics},
             'promotion_approved': False, 'causal_benefit_verified': False}
@@ -120,3 +126,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+

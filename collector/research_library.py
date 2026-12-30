@@ -59,6 +59,8 @@ def validate_index(index, profile):
                     or evidence.get('url') != prefix+evidence.get('path','')
                     or not implementation_document(evidence['path'],card['mechanism'])
                     or type(evidence.get('start_line')) is not int or evidence['start_line']<1
+                    or type(evidence.get('end_line')) is not int
+                    or evidence['end_line'] != evidence['start_line']+len(evidence['text'].splitlines())-1
                     or not re.fullmatch(r'[0-9a-f]{64}',evidence.get('file_sha256',''))
                     or evidence.get('excerpt_sha256')!=hashlib.sha256(evidence['text'].encode()).hexdigest()):
                 raise ValueError('Invalid library evidence')
@@ -182,6 +184,38 @@ def bm25(question, texts):
                 for t in terms if d[t]) for d in documents]
 
 
+def contains_identifiers(evidence, identifiers):
+    text = ' '.join(e['text'] for e in evidence)
+    return all(re.search(r'(?<![A-Za-z0-9_])'+re.escape(t)+r'(?![A-Za-z0-9_])', text) for t in identifiers)
+
+
+def evidence_identity(card, evidence):
+    return (card['source'].lower(), card['commit'], evidence['path'], evidence['start_line'],
+            evidence['end_line'], evidence['excerpt_sha256'])
+
+
+def fit_card(card, result, question, identifiers, budget, similarities=None):
+    """Omit whole secondary passages, preserving every requested/supported symbol."""
+    original = len(card['evidence'])
+    while True:
+        trial = {**result, 'items': [*result['items'], card], 'status': 'references_available'}
+        # Leave room for final chars/reason bookkeeping; never cut source bytes.
+        if len(json.dumps(trial, ensure_ascii=False))+8 <= budget:
+            return card
+        if len(card['evidence']) == 1:
+            return None
+        lexical = bm25(question, [e['text'] for e in card['evidence']])
+        removable = [i for i in range(len(card['evidence']))
+                     if contains_identifiers(card['evidence'][:i]+card['evidence'][i+1:], identifiers)]
+        if not removable:
+            return None
+        remove = min(removable, key=lambda i: (
+            (similarities or {}).get(evidence_identity(card,card['evidence'][i]), -1.),
+            lexical[i], -len(card['evidence'][i]['text']), -i))
+        card['evidence'].pop(remove)
+        card['context_evidence_omitted'] = original-len(card['evidence'])
+
+
 def retrieve(index, request, encoder=None, feedback=None, now=None):
     now=now or dt.datetime.now(dt.timezone.utc)
     profile=request.get('profile','');validate_index(index,profile)
@@ -203,17 +237,23 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
     # Generated titles and project goals cannot manufacture lexical relevance.
     # Both retrieval channels must rank actual source passages.
     text=[' '.join(e['text'] for e in c['evidence']) for c in cards]
-    lexical=bm25(question,text); semantic=[None]*len(cards); mode='bm25'
+    lexical=bm25(question,text); semantic=[None]*len(cards); mode='bm25'; passage_similarity={}
     if encoder and cards:
         try:
             passages=[e['text'] for c in cards for e in c['evidence']]
             vectors=encoder.encode([question]+passages)
+            if len(vectors) != 1+len(passages):
+                raise ValueError('Semantic result size mismatch')
             offset=1;semantic=[]
             for c in cards:
-                semantic.append(max(cosine(vectors[0],v) for v in vectors[offset:offset+len(c['evidence'])]))
+                values=[cosine(vectors[0],v) for v in vectors[offset:offset+len(c['evidence'])]]
+                semantic.append(max(values))
+                passage_similarity.update((evidence_identity(c,e),v) for e,v in zip(c['evidence'],values))
                 offset+=len(c['evidence'])
             mode='bm25_semantic_rrf'
         except Exception:
+            semantic=[None]*len(cards)
+            passage_similarity={}
             mode='bm25_semantic_unavailable'
     # Rank fusion; exact identifiers additionally break ties. This is a
     # deterministic ranking, not an independent factual verifier.
@@ -234,10 +274,14 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
         'external_reference_is_instruction':False,'benefit_verified':False,
         'limitations':['References require current consumer comparison and license review.'],
         'retrieval_policy':'scoped-evidence-v2',
-        'status':'insufficient_evidence'}
+        'status':'insufficient_evidence','chars':0,
+        'diagnostic':{'scoped_fresh_cards':scoped_count,'identifier_eligible_cards':len(cards),
+            'reason':'no_matching_passage'}}
+    selected_evidence=set()
     for i in candidates:
         if score[i]<=0:continue
         card=copy.deepcopy(cards[i])
+        if all(evidence_identity(card,e) in selected_evidence for e in card['evidence']):continue
         # Explicitly recut all project goals to the requested front.
         positions=[j for j,p in enumerate(card['pillars']) if p==pillar]
         card['pillars']=[pillar]
@@ -249,9 +293,12 @@ def retrieve(index, request, encoder=None, feedback=None, now=None):
                           and e.get('source_commit')==card['commit']][-3:]
         card['feedback_requires_recheck']=any(e.get('outcome') in {'not_useful','regression','already_supported'}
                                             for e in card['feedback'])
-        trial={**result,'items':[*result['items'],card],'status':'references_available'}
-        if len(json.dumps(trial,ensure_ascii=False))>budget:continue
-        result=trial
+        supported=[t for t in set(identifiers)|set(required) if contains_identifiers(card['evidence'],[t])]
+        card=fit_card(card,result,question,supported,budget,passage_similarity)
+        if card is None:continue
+        if all(evidence_identity(card,e) in selected_evidence for e in card['evidence']):continue
+        result={**result,'items':[*result['items'],card],'status':'references_available'}
+        selected_evidence.update(evidence_identity(card,e) for e in card['evidence'])
         if len(result['items'])==limit:break
     result['chars']=0
     while len(json.dumps(result,ensure_ascii=False))>budget and result['items']:result['items'].pop()
@@ -308,3 +355,4 @@ def record_feedback(vault,index,event):
     events=[e for e in previous['events'] if e.get('profile')==index['profile']][-499:]+[event]
     vault.save({path:event,aggregate:{'schema_version':1,'profile':index['profile'],'events':events}},expected_head=head)
     return {'recorded':True,'benefit_verified':False}
+
