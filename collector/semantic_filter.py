@@ -167,7 +167,16 @@ def screen(results, snapshots, profiles, encoder, max_cards=200):
             scores = {}
             if not reasons:
                 chunks = [c for f in docs[:4] for c in fragments(f['text'])][:16]
-                vectors = encoder.encode(chunks + goals + [MECHANISMS[card['mechanism']]['question']])
+                inputs = chunks + goals + [MECHANISMS[card['mechanism']]['question']]
+                vectors = encoder.encode(inputs)
+                # Wrong batch sizes shift goal/mechanism roles and zip() can
+                # silently ignore extras. Validate the WHOLE batch first.
+                if len(vectors) != len(inputs):
+                    raise ValueError('Semantic screening batch size mismatch')
+                for vector in vectors:
+                    if (not math.isfinite(cosine(vector, vector))
+                            or not math.isfinite(cosine(vectors[0], vector))):
+                        raise ValueError('Invalid screening embedding similarity')
                 evidence = vectors[:len(chunks)]
                 goal_vectors = vectors[len(chunks):-1]
                 scores = {'need_similarity': round(max(cosine(a,b) for a in evidence for b in goal_vectors),4),
