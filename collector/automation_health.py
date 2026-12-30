@@ -23,11 +23,14 @@ def report(states, runs, now):
         success = max(completed, key=lambda r:r['created_at'], default=None)
         age = None if success is None else int((now-dt.datetime.fromisoformat(success['created_at'].replace('Z','+00:00'))).total_seconds())
         fresh = age is not None and 0 <= age <= 5400
-        rows[name] = {'enabled': states[name] == 'active', 'recent_success':fresh,
+        terminal = [r for r in candidates if r.get('conclusion') not in (None, 'cancelled', 'skipped')]
+        last_terminal = max(terminal, key=lambda r:r['created_at'], default=None)
+        latest_failed = bool(last_terminal and last_terminal.get('conclusion') != 'success')
+        rows[name] = {'latest_terminal_failed': latest_failed, 'enabled' : states[name] == 'active', 'recent_success':fresh,
                       'last_attempt_id':latest.get('id') if latest else None,
                       'last_success_id':success.get('id') if success else None}
     return {'schema_version':1, 'date':now.date().isoformat(),
-            'scope':'public_workflow_health_only', 'healthy':all(r['enabled'] and r['recent_success'] for r in rows.values()),
+            'scope':'public_workflow_health_only', 'healthy':all(r['enabled'] and r['recent_success'] and not r['latest_terminal_failed'] for r in rows.values()),
             'workflows':rows}
 
 class API:
@@ -78,7 +81,7 @@ def publish(api, now):
     receipt['recovery_requests']=recovery
     if current:
         previous=json.loads(base64.b64decode(current['content']))
-        flags=lambda value:{name:(row.get('enabled'),row.get('recent_success')) for name,row in value.get('workflows',{}).items()}
+        flags=lambda value:{name:(row.get('enabled'),row.get('recent_success'),row.get('latest_terminal_failed',False)) for name,row in value.get('workflows',{}).items()}
         if previous.get('date')==now.date().isoformat() and previous.get('healthy')==receipt['healthy'] and flags(previous)==flags(receipt) and not recovery:
             return {'updated':False,'healthy':receipt['healthy'],'recovery_requests':recovery}
 
@@ -102,3 +105,4 @@ if __name__ == '__main__':
     except (OSError,ValueError,KeyError,TypeError):
         print('{"error":"automation_health_unavailable","raw_details_logged":false}')
         raise SystemExit(1)
+

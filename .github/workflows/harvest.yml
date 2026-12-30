@@ -32,14 +32,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Admit collection within the shared interval
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B collector/collection_guard.py
       - name: Verify collector offline
+        if: steps.guard.outputs.collect == 'true'
         run: PYTHONPATH=collector python3 -B -m unittest discover -s tests -v
       - name: Resolve hidden private storage target
+        if: steps.guard.outputs.collect == 'true'
         id: vault-target
         env:
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
         run: python3 -B collector/storage_identity.py resolve
       - name: Mint temporary storage App token
+        if: steps.guard.outputs.collect == 'true'
         id: vault-app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
@@ -49,15 +57,18 @@ jobs:
           repositories: ${{ steps.vault-target.outputs.repository }}
           permission-contents: write
       - name: Verify private installation scope before storage access
+        if: steps.guard.outputs.collect == 'true'
         env:
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
           VAULT_TOKEN: ${{ steps.vault-app.outputs.token }}
         run: python3 -B collector/storage_identity.py verify
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - if: steps.guard.outputs.collect == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .semantic-model
           key: public-semantic-model-a3ded7f4-v1
       - name: Prepare and verify local semantic model
+        if: steps.guard.outputs.collect == 'true'
         id: semantic
         continue-on-error: true
         timeout-minutes: 5
@@ -71,6 +82,7 @@ jobs:
           python3 -B collector/semantic_filter.py --prepare .semantic-model
           python3 -B collector/semantic_smoke.py
       - name: Discover public sources and save privately when configured
+        if: steps.guard.outputs.collect == 'true'
         env:
           SEMANTIC_MODEL_DIR: ${{ steps.semantic.outcome == 'success' && '.semantic-model' || '' }}
           GH_TOKEN: ${{ github.token }}
@@ -87,11 +99,12 @@ jobs:
         if: always()
         run: python3 -c 'import shutil; shutil.rmtree(".radar-output", ignore_errors=True)'
 
-      - name: Verify health after cadence-triggered collection
-        if: always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'
+      - name: Verify health after an admitted collection
+        if: always() && steps.guard.outputs.collect == 'true' && steps.vault-app.outputs.token != ''
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           VAULT_REPOSITORY: ${{ secrets.VAULT_REPOSITORY }}
           VAULT_TOKEN: ${{ steps.vault-app.outputs.token }}
         run: python3 -B collector/monitoring.py
+
