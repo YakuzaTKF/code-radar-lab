@@ -17,7 +17,7 @@ def library_check(model):
             'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'title':'Durable execution',
             'need':['Continuity'],'acceptance':['No duplicate deliveries'],
             'evidence':[{'path':'src/worker.py','url':'https://github.com/sample/source/blob/'+'a'*40+'/src/worker.py',
-                'start_line':1,'text':text,'file_sha256':hashlib.sha256(text.encode()).hexdigest(),
+                'start_line':1,'end_line':len(text.splitlines()),'text':text,'file_sha256':hashlib.sha256(text.encode()).hexdigest(),
                 'excerpt_sha256':hashlib.sha256(text.encode()).hexdigest()}]}]}
     result=retrieve(index,{'profile':'example','pillar':'continuity',
         'question':'Retomar tarefas após interrupções sem duplicar entregas.'},model)
@@ -51,3 +51,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
